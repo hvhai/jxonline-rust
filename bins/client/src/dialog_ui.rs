@@ -1,18 +1,26 @@
-//! Wuxia-styled NPC dialog window and death/revive overlay (`bevy::ui`).
+//! The original NPC dialog window (`KUiMsgSel`) and the death/revive overlay (`bevy::ui`).
 
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
 use crate::audio::{Audio, UiSound};
-use crate::ui_manager::{HeldClickGuard, UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
+use crate::rich_text::{self, RichLine, Slider, SliderPart};
+use crate::ui::{Ini, Rect4};
+use crate::bitmap_font::BitmapText;
+use crate::ui_manager::{HeldClickGuard, UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::Form;
 
-const MAX_OPT_ROWS: usize = 6;
+/// Font size and line height of both lists.
+const FONT: u32 = 14;
+const LINE_H: f32 = 15.0;
+/// The black of the art has an alpha of 98 of 255, which the original blends without
+/// linear light. This makes the window as dark as there.
+const ART_SHADE: Color = Color::srgba(0.0, 0.0, 0.0, 0.43);
+/// The choice of a dialog without choices (`结束对话`).
+const END_TALK: &str = "Kết thúc đối thoại";
 
 const BG_PANEL: Color = Color::srgba(0.075, 0.068, 0.060, 0.95);
-const BG_HEADER: Color = Color::srgb_u8(34, 28, 22);
 const BG_CARD: Color = Color::srgba(0.125, 0.110, 0.092, 0.96);
-const BG_OPT: Color = Color::srgb_u8(46, 39, 31);
-const BG_OPT_HOVER: Color = Color::srgb_u8(76, 63, 45);
 const BG_OPT_PRESS: Color = Color::srgb_u8(32, 26, 20);
 const BG_CLOSE: Color = Color::srgb_u8(92, 36, 34);
 const BG_CLOSE_HOVER: Color = Color::srgb_u8(136, 48, 44);
@@ -28,7 +36,6 @@ pub struct DialogState {
     pub text: String,
     pub options: Vec<String>,
     pub hovered: Option<usize>,
-    pub close_hovered: bool,
     pub pending_choose: Option<usize>,
     pub pending_close: bool,
     /// Bumped on every `dlg_end` so a follow-up page can ignore the click still held.
@@ -40,25 +47,122 @@ pub struct DialogState {
     pub death_dropped_money: i32,
     pub revive_hovered: bool,
     pub pending_revive: bool,
+    page: Page,
+}
+
+/// The speech and the choices of one page, broken into lines.
+#[derive(Default)]
+struct Page {
+    speech: Vec<RichLine>,
+    /// Lines of the list with the choice they belong to. The end of a speech that is longer
+    /// than its box stands before the choices.
+    list: Vec<(Option<usize>, RichLine)>,
+    choices: usize,
+    top: usize,
+    selected: usize,
+    dragging: bool,
+}
+
+impl Page {
+    fn new(text: &str, options: &[String], layout: &DialogLayout) -> Self {
+        let columns = |r: Rect4| (r.w / (FONT as f32 / 2.0)) as usize;
+        let mut speech = rich_text::wrap(&rich_text::parse(text.trim(), layout.speech_color), columns(layout.speech));
+        let rest = speech.split_off(speech.len().min(rows_of(layout.speech)));
+        let mut list: Vec<_> = rest.into_iter().map(|l| (None, l)).collect();
+        let end = [END_TALK.to_string()];
+        let options = if options.is_empty() { &end[..] } else { options };
+        for (i, option) in options.iter().enumerate() {
+            let chars = rich_text::parse(option.trim(), layout.choice_color);
+            list.extend(rich_text::wrap(&chars, columns(layout.list)).into_iter().map(|l| (Some(i), l)));
+        }
+        Self { speech, list, choices: options.len(), ..default() }
+    }
+
+    fn max_top(&self, layout: &DialogLayout) -> usize {
+        self.list.len().saturating_sub(rows_of(layout.list))
+    }
+
+    fn scroll(&mut self, lines: i32, layout: &DialogLayout) {
+        self.top = self.top.saturating_add_signed(lines as isize).min(self.max_top(layout));
+    }
+
+    /// Selects a choice and scrolls until all its lines are in the list.
+    fn select(&mut self, choice: usize, layout: &DialogLayout) {
+        self.selected = choice.min(self.choices.saturating_sub(1));
+        let is_it = |l: &(Option<usize>, RichLine)| l.0 == Some(self.selected);
+        let first = self.list.iter().position(is_it).unwrap_or(0);
+        let last = self.list.iter().rposition(is_it).unwrap_or(0);
+        self.top = self.top.max((last + 1).saturating_sub(rows_of(layout.list))).min(first);
+    }
+
+    fn choice_at(&self, p: Vec2, layout: &DialogLayout) -> Option<usize> {
+        let row = ((p.y - layout.list.y) / LINE_H) as usize;
+        let inside = layout.list.contains(p) && row < rows_of(layout.list);
+        inside.then(|| self.list.get(self.top + row)?.0).flatten()
+    }
+}
+
+fn rows_of(r: Rect4) -> usize {
+    (r.h / LINE_H) as usize
+}
+
+/// `滚动选择界面.ini`
+#[derive(Resource, Clone)]
+pub struct DialogLayout {
+    panel: Rect4,
+    speech: Rect4,
+    list: Rect4,
+    slider: Slider,
+    speech_color: Color,
+    choice_color: Color,
+    selected: (Color, Color, Color),
+}
+
+impl DialogLayout {
+    fn load(files: &crate::files::Files) -> Self {
+        let ini = Ini::load(files, "滚动选择界面");
+        let thumb = ini.rect("Select_Scroll_Btn");
+        Self {
+            panel: ini.rect("Main"),
+            speech: ini.rect("InfoText"),
+            list: ini.rect("Select_List"),
+            slider: Slider {
+                bar: ini.rect("Select_Scroll"),
+                begin: ini.num("Select_Scroll", "SlideBegin"),
+                end: ini.num("Select_Scroll", "SlideEnd"),
+                thumb: Vec2::new(thumb.w, thumb.h),
+            },
+            speech_color: ini.color("InfoText", "Color"),
+            choice_color: ini.color("Select_List", "MsgColor"),
+            selected: (
+                ini.color("Select_List", "SelColor"),
+                ini.color("Select_List", "SelBorderColor"),
+                ini.color("Select_List", "SelBgColor"),
+            ),
+        }
+    }
+
+    /// Top left of the window. The ini is for 800×600; a larger screen keeps it in the middle.
+    fn origin(&self, win: Vec2) -> Vec2 {
+        let spare = ((win - Vec2::new(crate::ui::W, crate::ui::H)) / 2.0).max(Vec2::ZERO);
+        (Vec2::new(self.panel.x, self.panel.y) + spare).floor()
+    }
 }
 
 #[derive(Component)]
 pub struct DialogOverlay;
 
 #[derive(Component)]
-pub struct DialogTitleText;
+pub struct DialogPanel;
 
 #[derive(Component)]
-pub struct DialogBodyText;
+pub struct DialogSpeech(usize);
 
 #[derive(Component)]
-pub struct DialogCloseBtn;
+pub struct DialogRow(usize);
 
 #[derive(Component)]
-pub struct DialogOptBtn(pub usize);
-
-#[derive(Component)]
-pub struct DialogOptText(pub usize);
+pub struct DialogThumb;
 
 #[derive(Component)]
 pub struct DeathOverlay;
@@ -69,92 +173,34 @@ pub struct DeathBodyText;
 #[derive(Component)]
 pub struct DeathReviveBtn;
 
+/// The plain text of a script message.
 pub fn strip_jx_tags(s: &str) -> String {
-    let normalized = s.replace("\\n", "\n").replace('\r', "");
-    let mut out = String::with_capacity(normalized.len());
-    let mut chars = normalized.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '<' {
-            let mut buf = String::new();
-            let mut closed = false;
-            for n in chars.by_ref() {
-                if n == '>' {
-                    closed = true;
-                    break;
-                }
-                buf.push(n);
-                if buf.len() > 40 {
-                    break;
-                }
-            }
-            if closed {
-                if buf.eq_ignore_ascii_case("enter") {
-                    out.push('\n');
-                }
-                continue;
-            }
-            out.push('<');
-            out.push_str(&buf);
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-pub fn wrap_cjk(s: &str, max_cols: usize) -> String {
-    let mut out = String::with_capacity(s.len() + 16);
-    for (line_idx, raw_line) in s.split('\n').enumerate() {
-        if line_idx > 0 {
-            out.push('\n');
-        }
-        let mut cols = 0usize;
-        for ch in raw_line.chars() {
-            let cp = ch as u32;
-            let w = if cp >= 0x2E80 { 2 } else { 1 };
-            if cols + w > max_cols && cols > 0 {
-                out.push('\n');
-                cols = 0;
-            }
-            out.push(ch);
-            cols += w;
-        }
-    }
-    out
-}
-
-fn split_speaker_and_body(raw: &str) -> (String, String) {
-    let clean = strip_jx_tags(raw);
-    let trimmed = clean.trim();
-    for sep in ['：', ':'] {
-        if let Some((head, rest)) = trimmed.split_once(sep) {
-            let head = head.trim();
-            if !head.is_empty() && head.chars().count() <= 28 && !head.contains('\n') {
-                return (crate::vi::npc_name(head), rest.trim_start().to_string());
-            }
-        }
-    }
-    ("Đối thoại NPC".to_string(), trimmed.to_string())
+    rich_text::parse(s, Color::WHITE).into_iter().map(|c| c.0).collect()
 }
 
 pub fn spawn_dialog_ui(
     commands: &mut Commands,
     files: &crate::files::Files,
     images: &mut Assets<Image>,
-    font: Handle<Font>,
 ) {
-    let top_scroll = crate::ui::load_spr_crop(files, images, r"\Spr\Ui3\状态与装备\装备和属性-男.spr", 0, 0, 0, 428, 22);
-    // Centered modal dialog container
+    let layout = DialogLayout::load(files);
+    let art = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\NPC对话条\滚动选择对话条-小2.spr", 0);
+    let thumb = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\好友qq\通用拖动条.spr", 0);
+    let at = |r: Rect4| Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(r.x),
+        top: Val::Px(r.y),
+        width: Val::Px(r.w),
+        height: Val::Px(r.h),
+        ..default()
+    };
+    let line = |r: Rect4, i: usize| Rect4 { y: r.y + i as f32 * LINE_H, h: LINE_H, ..r };
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
                 display: Display::None,
                 ..default()
             },
@@ -163,140 +209,35 @@ pub fn spawn_dialog_ui(
             DialogOverlay,
         ))
         .with_children(|root| {
-            root.spawn((
-                Node {
-                    width: Val::Px(460.0),
-                    max_width: Val::Percent(92.0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(10.0),
-                    padding: UiRect::all(Val::Px(10.0)),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.22, 0.21, 0.19, 0.97)),
-                BorderColor::all(Color::srgb(0.08, 0.08, 0.07)),
-            ))
-            .with_children(|panel| {
-                if let Some(h) = top_scroll {
+            let mut panel = root.spawn((at(layout.panel), DialogPanel));
+            match art {
+                Some(art) => panel.insert((ImageNode::new(art), BackgroundColor(ART_SHADE))),
+                None => panel.insert(BackgroundColor(BG_PANEL)),
+            };
+            panel.with_children(|panel| {
+                for i in 0..rows_of(layout.speech) {
+                    panel.spawn((at(line(layout.speech, i)), BitmapText::default(), DialogSpeech(i)));
+                }
+                for i in 0..rows_of(layout.list) {
                     panel.spawn((
-                        ImageNode::new(h),
-                        Node {
-                            width: Val::Percent(100.0),
-                            height: Val::Px(20.0),
-                            ..default()
-                        },
+                        at(line(layout.list, i)),
+                        BackgroundColor(Color::NONE),
+                        BitmapText::default(),
+                        DialogRow(i),
                     ));
                 }
-                // Header bar
-                panel
-                    .spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            border: UiRect::bottom(Val::Px(1.0)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
-                            ..default()
-                        },
-                        BackgroundColor(BG_HEADER),
-                        BorderColor::all(BORDER_DIM),
-                    ))
-                    .with_children(|hdr| {
-                        hdr.spawn((
-                            Text::new("Đối thoại NPC"),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(17.0), ..default() },
-                            TextColor(TEXT_GOLD),
-                            DialogTitleText,
-                        ));
-                        hdr.spawn((
-                            Node {
-                                width: Val::Px(34.0),
-                                height: Val::Px(30.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(Val::Px(1.5)),
-                                border_radius: BorderRadius::all(Val::Px(7.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BG_CLOSE),
-                            BorderColor::all(BORDER_GOLD),
-                            DialogCloseBtn,
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new("×"),
-                                TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(18.0), ..default() },
-                                TextColor(TEXT_MAIN),
-                            ));
-                        });
-                    });
-
-                // Body card
-                panel
-                    .spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            min_height: Val::Px(82.0),
-                            padding: UiRect::all(Val::Px(12.0)),
-                            border: UiRect::all(Val::Px(1.0)),
-                            border_radius: BorderRadius::all(Val::Px(8.0)),
-                            ..default()
-                        },
-                        BackgroundColor(BG_CARD),
-                        BorderColor::all(BORDER_DIM),
-                    ))
-                    .with_children(|body| {
-                        body.spawn((
-                            Text::new(""),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(15.0), ..default() },
-                            TextColor(TEXT_MAIN),
-                            DialogBodyText,
-                        ));
-                    });
-
-                // Options stack
-                panel
-                    .spawn(Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(8.0),
-                        ..default()
-                    })
-                    .with_children(|opts| {
-                        for i in 0..MAX_OPT_ROWS {
-                            opts.spawn((
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    height: Val::Px(40.0),
-                                    padding: UiRect::axes(Val::Px(14.0), Val::Px(0.0)),
-                                    justify_content: JustifyContent::FlexStart,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::all(Val::Px(1.5)),
-                                    border_radius: BorderRadius::all(Val::Px(8.0)),
-                                    display: Display::None,
-                                    ..default()
-                                },
-                                BackgroundColor(BG_OPT),
-                                BorderColor::all(BORDER_DIM),
-                                DialogOptBtn(i),
-                            ))
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(""),
-                                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(15.0), ..default() },
-                                    TextColor(TEXT_GOLD),
-                                    DialogOptText(i),
-                                ));
-                            });
-                        }
-                    });
+                let bar = layout.slider;
+                let mut slider = panel.spawn((
+                    at(Rect4 { x: bar.bar.x, y: bar.thumb_y(0, 0), w: bar.thumb.x, h: bar.thumb.y }),
+                    DialogThumb,
+                ));
+                match thumb {
+                    Some(thumb) => slider.insert(ImageNode::new(thumb)),
+                    None => slider.insert(BackgroundColor(BORDER_GOLD)),
+                };
             });
         });
+    commands.insert_resource(layout);
 
     // Centered Death / Revive modal ("Về thành dưỡng sức")
     commands
@@ -350,10 +291,7 @@ pub fn spawn_dialog_ui(
                     ))
                     .with_children(|hdr| {
                         hdr.spawn((
-                            Text::new("Bạn đã trọng thương"),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(18.0), ..default() },
-                            TextColor(Color::srgb_u8(255, 198, 128)),
+                            BitmapText::label("Bạn đã trọng thương", 18.0, Color::srgb_u8(255, 198, 128)),
                         ));
                     });
 
@@ -372,10 +310,7 @@ pub fn spawn_dialog_ui(
                     ))
                     .with_children(|body| {
                         body.spawn((
-                            Text::new("Nhân vật đã kiệt sức.\nHãy bấm nút bên dưới để về thành dưỡng sức."),
-                            TextLayout { linebreak: LineBreak::WordBoundary, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(14.5), ..default() },
-                            TextColor(TEXT_MAIN),
+                            BitmapText::label("Nhân vật đã kiệt sức.\nHãy bấm nút bên dưới để về thành dưỡng sức.", 14.0, TEXT_MAIN).wrapped(350.0),
                             DeathBodyText,
                         ));
                     });
@@ -397,10 +332,7 @@ pub fn spawn_dialog_ui(
                     ))
                     .with_children(|btn| {
                         btn.spawn((
-                            Text::new("Về thành dưỡng sức"),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.into(), font_size: FontSize::Px(15.5), ..default() },
-                            TextColor(TEXT_GOLD),
+                            BitmapText::label("Về thành dưỡng sức", 16.0, TEXT_GOLD),
                         ));
                     });
             });
@@ -415,13 +347,17 @@ pub fn update_dialog_ui(
     mut dialog: ResMut<DialogState>,
     mut ui_pointer: ResMut<UiPointerState>,
     mut last_page: Local<u64>,
-    close_q: Query<(&ComputedNode, &UiGlobalTransform), (With<DialogCloseBtn>, Without<DeathReviveBtn>)>,
-    opt_q: Query<(&DialogOptBtn, &ComputedNode, &UiGlobalTransform), (Without<DialogCloseBtn>, Without<DeathReviveBtn>)>,
-    revive_q: Query<(&ComputedNode, &UiGlobalTransform), (With<DeathReviveBtn>, Without<DialogCloseBtn>, Without<DialogOptBtn>)>,
+    mut wheel: MessageReader<MouseWheel>,
+    layout: Res<DialogLayout>,
+    metrics: Res<UiLayoutMetrics>,
+    revive_q: Query<(&ComputedNode, &UiGlobalTransform), With<DeathReviveBtn>>,
 ) {
+    let notches: f32 = wheel
+        .read()
+        .map(|w| if w.unit == MouseScrollUnit::Line { w.y } else { w.y / 20.0 })
+        .sum();
     if !f.in_game {
         dialog.hovered = None;
-        dialog.close_hovered = false;
         dialog.revive_hovered = false;
         return;
     }
@@ -431,7 +367,6 @@ pub fn update_dialog_ui(
     if dialog.dead {
         dialog.open = false;
         dialog.hovered = None;
-        dialog.close_hovered = false;
         let rev_hot = ui_pointer.allows(UiSurfaceKind::DeathModal)
             && phys_cursor.is_some_and(|pt| {
                 revive_q
@@ -455,7 +390,6 @@ pub fn update_dialog_ui(
 
     if !dialog.open {
         dialog.hovered = None;
-        dialog.close_hovered = false;
         dialog.held_click.on_close();
         *last_page = 0;
         return;
@@ -464,6 +398,8 @@ pub fn update_dialog_ui(
     if dialog.page_serial != *last_page {
         dialog.held_click.on_open(mouse.pressed(MouseButton::Left));
         *last_page = dialog.page_serial;
+        dialog.page = Page::new(&dialog.text, &dialog.options, &layout);
+        dialog.page.select(0, &layout);
     }
 
     let allow_ptr = ui_pointer.allows(UiSurfaceKind::DialogModal);
@@ -476,69 +412,64 @@ pub fn update_dialog_ui(
     let left_down = click_ready
         && mouse.just_pressed(MouseButton::Left)
         && ui_pointer.allows_left(UiSurfaceKind::DialogModal);
-    let left_rel = click_ready
-        && left_just_released
-        && ui_pointer.allows_left(UiSurfaceKind::DialogModal);
-
-    let close_hot = allow_ptr
-        && phys_cursor.is_some_and(|pt| {
-            close_q
-                .iter()
-                .any(|(cn, tf)| cn.size.x > 0.0 && cn.contains_point(*tf, pt))
-        });
-    if close_hot && !dialog.close_hovered {
-        audio.play_ui(UiSound::OverOutgameBtn);
+    let dialog = &mut *dialog;
+    let page = &mut dialog.page;
+    let cursor = ui_pointer
+        .cursor_logical
+        .filter(|_| allow_ptr)
+        .map(|p| p - layout.origin(Vec2::new(metrics.win_w, metrics.win_h)));
+    if notches != 0.0 {
+        page.scroll(if notches > 0.0 { -1 } else { 1 }, &layout);
     }
-    dialog.close_hovered = close_hot;
 
-    if close_hot && left_rel {
-        dialog.open = false;
-        dialog.pending_close = true;
-        dialog.hovered = None;
-        dialog.close_hovered = false;
+    page.dragging &= left_held;
+    if let Some(part) = cursor.and_then(|p| layout.slider.part_at(p)).filter(|_| left_down) {
+        match part {
+            SliderPart::Up => page.scroll(-1, &layout),
+            SliderPart::Down => page.scroll(1, &layout),
+            SliderPart::Track => page.dragging = true,
+        }
         ui_pointer.consume_left();
-        audio.play_ui(UiSound::WndOpenClose);
-        return;
+    }
+    if let Some(p) = cursor.filter(|_| page.dragging) {
+        page.top = layout.slider.top_at(p.y, page.max_top(&layout));
     }
 
-    let shown_count = dialog.options.len().clamp(1, MAX_OPT_ROWS);
-    let prev_hover = dialog.hovered;
-    dialog.hovered = if allow_ptr {
-        phys_cursor.and_then(|pt| {
-            opt_q.iter().find_map(|(opt, cn, tf)| {
-                (opt.0 < shown_count && cn.size.x > 0.0 && cn.contains_point(*tf, pt)).then_some(opt.0)
-            })
-        })
-    } else {
-        None
-    };
-    if dialog.hovered.is_some() && dialog.hovered != prev_hover {
+    let hovered = cursor.filter(|_| !page.dragging).and_then(|p| page.choice_at(p, &layout));
+    if hovered.is_some() && hovered != dialog.hovered {
         audio.play_ui(UiSound::OverOutgameBtn);
+        page.selected = hovered.unwrap_or(0);
     }
+    dialog.hovered = hovered;
 
     let mut chosen: Option<usize> = None;
     // Original `KWndMessageListBox::OnLButtonDown` activates the row on mouse down.
-    if left_down {
-        if let Some(i) = dialog.hovered {
-            chosen = Some(i);
-            ui_pointer.consume_left();
-        }
+    if left_down && hovered.is_some() {
+        chosen = hovered;
+        ui_pointer.consume_left();
     }
-    let key_map = [
-        (KeyCode::Digit1, 0usize),
-        (KeyCode::Digit2, 1),
-        (KeyCode::Digit3, 2),
-        (KeyCode::Digit4, 3),
-        (KeyCode::Digit5, 4),
-        (KeyCode::Digit6, 5),
+    if keys.just_pressed(KeyCode::ArrowUp) {
+        page.select(page.selected.saturating_sub(1), &layout);
+    }
+    if keys.just_pressed(KeyCode::ArrowDown) {
+        page.select(page.selected + 1, &layout);
+    }
+    const DIGITS: [KeyCode; 9] = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
     ];
-    for (kc, idx) in key_map {
-        if keys.just_pressed(kc) && idx < shown_count {
-            chosen = Some(idx);
-        }
+    if let Some(i) = DIGITS.iter().position(|k| keys.just_pressed(*k)).filter(|i| *i < page.choices) {
+        chosen = Some(i);
     }
-    if (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space)) && shown_count == 1 {
-        chosen = Some(0);
+    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) && page.choices == 1 {
+        chosen = Some(page.selected);
     }
 
     if let Some(idx) = chosen {
@@ -552,29 +483,30 @@ pub fn update_dialog_ui(
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub fn sync_dialog_ui(
     f: Res<Form>,
     mouse: Res<ButtonInput<MouseButton>>,
     dialog: Res<DialogState>,
-    mut overlay_q: Query<&mut Node, (With<DialogOverlay>, Without<DialogOptBtn>, Without<DeathOverlay>)>,
-    mut death_overlay_q: Query<&mut Node, (With<DeathOverlay>, Without<DialogOverlay>, Without<DialogOptBtn>)>,
-    mut death_body_q: Query<&mut Text, (With<DeathBodyText>, Without<DialogTitleText>, Without<DialogBodyText>, Without<DialogOptText>)>,
-    mut death_btn_q: Query<(&mut BackgroundColor, &mut BorderColor), (With<DeathReviveBtn>, Without<DialogCloseBtn>, Without<DialogOptBtn>)>,
-    mut title_q: Query<&mut Text, (With<DialogTitleText>, Without<DialogBodyText>, Without<DialogOptText>, Without<DeathBodyText>)>,
-    mut body_q: Query<&mut Text, (With<DialogBodyText>, Without<DialogTitleText>, Without<DialogOptText>, Without<DeathBodyText>)>,
-    mut close_q: Query<(&mut BackgroundColor, &mut BorderColor), (With<DialogCloseBtn>, Without<DialogOptBtn>, Without<DeathReviveBtn>)>,
-    mut opt_btns: Query<
-        (&DialogOptBtn, &mut Node, &mut BackgroundColor, &mut BorderColor),
-        (Without<DialogOverlay>, Without<DialogCloseBtn>, Without<DeathOverlay>, Without<DeathReviveBtn>),
-    >,
-    mut opt_texts: Query<(&DialogOptText, &mut Text, &mut TextColor), (Without<DialogTitleText>, Without<DialogBodyText>, Without<DeathBodyText>)>,
+    layout: Res<DialogLayout>,
+    metrics: Res<UiLayoutMetrics>,
+    mut nodes: ParamSet<(
+        Query<&mut Node, With<DialogOverlay>>,
+        Query<&mut Node, With<DeathOverlay>>,
+        Query<&mut Node, With<DialogPanel>>,
+        Query<&mut Node, With<DialogThumb>>,
+    )>,
+    mut death_body_q: Query<&mut BitmapText, (With<DeathBodyText>, Without<DialogSpeech>, Without<DialogRow>)>,
+    mut death_btn_q: Query<(&mut BackgroundColor, &mut BorderColor), (With<DeathReviveBtn>, Without<DialogRow>)>,
+    mut speech_q: Query<(&DialogSpeech, &mut BitmapText), Without<DialogRow>>,
+    mut rows_q: Query<(&DialogRow, &mut BitmapText, &mut BackgroundColor)>,
 ) {
     if !f.in_game {
         return;
     }
     let pressed = mouse.pressed(MouseButton::Left);
 
-    for mut n in &mut death_overlay_q {
+    for mut n in &mut nodes.p1() {
         n.display = if dialog.dead { Display::Flex } else { Display::None };
     }
     if dialog.dead {
@@ -594,8 +526,8 @@ pub fn sync_dialog_ui(
         }
         let body_str = lines.join("\n");
         for mut t in &mut death_body_q {
-            if t.0 != body_str {
-                t.0 = body_str.clone();
+            if t.text != body_str {
+                t.text = body_str.clone();
             }
         }
         for (mut bg, mut border) in &mut death_btn_q {
@@ -610,63 +542,33 @@ pub fn sync_dialog_ui(
         }
     }
 
-    for mut n in &mut overlay_q {
-        n.display = if dialog.open && !dialog.dead { Display::Flex } else { Display::None };
+    let shown = dialog.open && !dialog.dead;
+    for mut n in &mut nodes.p0() {
+        n.display = if shown { Display::Flex } else { Display::None };
     }
-
-    if dialog.open && !dialog.dead {
-        let (speaker, body) = split_speaker_and_body(&dialog.text);
-        let wrapped = wrap_cjk(&body, 54);
-        for mut t in &mut title_q {
-            if t.0 != speaker {
-                t.0 = speaker.clone();
-            }
-        }
-        for mut t in &mut body_q {
-            if t.0 != wrapped {
-                t.0 = wrapped.clone();
-            }
-        }
-
-        for (mut bg, mut border) in &mut close_q {
-            bg.0 = if dialog.close_hovered { BG_CLOSE_HOVER } else { BG_CLOSE };
-            *border = BorderColor::all(if dialog.close_hovered { BORDER_GOLD_HI } else { BORDER_GOLD });
-        }
-
-        let shown_count = dialog.options.len().clamp(1, MAX_OPT_ROWS);
-        for (opt, mut node, mut bg, mut border) in &mut opt_btns {
-            let show = opt.0 < shown_count;
-            node.display = if show { Display::Flex } else { Display::None };
-            if !show {
-                continue;
-            }
-            let hot = dialog.hovered == Some(opt.0);
-            bg.0 = if hot && pressed {
-                BG_OPT_PRESS
-            } else if hot {
-                BG_OPT_HOVER
-            } else {
-                BG_OPT
-            };
-            *border = BorderColor::all(if hot { BORDER_GOLD_HI } else { BORDER_DIM });
-        }
-        for (opt, mut t, mut color) in &mut opt_texts {
-            let next_str = if dialog.options.is_empty() {
-                if opt.0 == 0 {
-                    "Xác nhận / Đóng".to_string()
-                } else {
-                    String::new()
-                }
-            } else if let Some(lbl) = dialog.options.get(opt.0) {
-                format!("{}. {}", opt.0 + 1, strip_jx_tags(lbl))
-            } else {
-                String::new()
-            };
-            if t.0 != next_str {
-                t.0 = next_str;
-            }
-            color.0 = if dialog.hovered == Some(opt.0) { TEXT_MAIN } else { TEXT_GOLD };
-        }
+    if !shown {
+        return;
+    }
+    let page = &dialog.page;
+    let origin = layout.origin(Vec2::new(metrics.win_w, metrics.win_h));
+    for mut n in &mut nodes.p2() {
+        (n.left, n.top) = (Val::Px(origin.x), Val::Px(origin.y));
+    }
+    for mut n in &mut nodes.p3() {
+        n.top = Val::Px(layout.slider.thumb_y(page.top, page.max_top(&layout)));
+    }
+    for (row, mut label) in &mut speech_q {
+        // `VAlign=1`: a short speech is in the middle of its box.
+        let above = rows_of(layout.speech).saturating_sub(page.speech.len()) / 2;
+        let line = row.0.checked_sub(above).and_then(|i| page.speech.get(i));
+        label.set_if_neq(line.map(|l| l.label(FONT, None)).unwrap_or_default());
+    }
+    for (row, mut label, mut bg) in &mut rows_q {
+        let line = page.list.get(page.top + row.0);
+        let selected = line.is_some_and(|l| l.0 == Some(page.selected));
+        let (body, border, back) = layout.selected;
+        label.set_if_neq(line.map(|l| l.1.label(FONT, selected.then_some((body, border)))).unwrap_or_default());
+        bg.0 = if selected { back } else { Color::NONE };
     }
 }
 
@@ -674,12 +576,48 @@ pub fn sync_dialog_ui(
 mod tests {
     use super::*;
 
+    fn layout() -> DialogLayout {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/client");
+        DialogLayout::load(&crate::files::Files::scan_with_pak(&root, None))
+    }
+
     #[test]
-    fn strips_jx_color_tags_and_wraps_cjk() {
-        let clean = strip_jx_tags("先去磨练磨练，到了<color=Red>十级<color>以后再来找我吧！");
-        assert_eq!(clean, "先去磨练磨练，到了十级以后再来找我吧！");
-        let wrapped = wrap_cjk(&clean, 20);
-        assert!(wrapped.contains('\n'));
+    fn the_window_is_where_the_ini_puts_it() {
+        let l = layout();
+        assert_eq!(l.origin(Vec2::new(800.0, 600.0)), Vec2::new(182.0, 130.0));
+        assert_eq!(l.origin(Vec2::new(1920.0, 1080.0)), Vec2::new(742.0, 370.0));
+        assert_eq!((l.panel.w, l.panel.h, l.list.y, l.slider.end), (433.0, 240.0, 136.0, 188.0));
+        assert_eq!(l.speech_color, Color::srgb_u8(202, 230, 171));
+        assert_eq!((rows_of(l.speech), rows_of(l.list)), (6, 6));
+    }
+
+    #[test]
+    fn every_choice_of_a_long_list_can_be_chosen() {
+        let l = layout();
+        let options: Vec<String> = (1..=12).map(|i| format!("Lựa chọn {i}")).collect();
+        let mut page = Page::new("Xin chào", &options, &l);
+        assert_eq!(page.choice_at(Vec2::new(40.0, 137.0), &l), Some(0));
+        assert_eq!(page.choice_at(Vec2::new(40.0, 227.5), &l), None, "below the last whole row");
+        page.scroll(99, &l);
+        assert_eq!(page.choice_at(Vec2::new(40.0, 136.0 + 5.5 * LINE_H), &l), Some(11));
+        page.scroll(-99, &l);
+        for _ in 0..20 {
+            page.select(page.selected + 1, &l);
+        }
+        assert_eq!((page.selected, page.top), (11, 6));
+        page.select(0, &l);
+        assert_eq!(page.top, 0);
+    }
+
+    #[test]
+    fn the_end_of_a_long_speech_stands_before_the_choices() {
+        let l = layout();
+        let page = Page::new(&"a<enter>".repeat(8), &["Được".into()], &l);
+        assert_eq!(page.speech.len(), 6);
+        let choices: Vec<_> = page.list.iter().map(|l| l.0).collect();
+        assert_eq!((choices[0], *choices.last().unwrap()), (None, Some(0)));
+        assert_eq!(page.choice_at(Vec2::new(40.0, 137.0), &l), None);
+        assert_eq!(Page::new("a", &[], &l).list[0].1.text(), END_TALK);
     }
 
     #[test]

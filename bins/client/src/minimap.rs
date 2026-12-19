@@ -13,6 +13,7 @@ use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 
+use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::dialog_ui::DialogState;
 use crate::npcres::NpcAction;
@@ -387,7 +388,6 @@ pub fn spawn_minimap_ui(
     commands: &mut Commands,
     files: &crate::files::Files,
     images: &mut Assets<Image>,
-    font: Handle<Font>,
 ) {
     let switch_icon = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\小地图\小地图－切换按钮0.spr", 0);
     let world_icon = crate::ui::load_spr_frame(files, images, r"\Spr\Ui3\小地图\小地图－世界大地图按钮.spr", 0);
@@ -436,10 +436,7 @@ pub fn spawn_minimap_ui(
                 ))
                 .with_children(|hdr| {
                     hdr.spawn((
-                        Text::new("Bản đồ"),
-                        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_GOLD),
+                        BitmapText::label("Bản đồ", 12.5, TEXT_GOLD),
                         MinimapTitle,
                     ));
                     hdr.spawn((
@@ -469,10 +466,7 @@ pub fn spawn_minimap_ui(
                             ));
                         }
                         btn.spawn((
-                            Text::new(""),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                            TextColor(TEXT_MAIN),
+                            BitmapText::label("", 11.0, TEXT_MAIN),
                             MinimapToggleLabel,
                         ));
                     });
@@ -630,10 +624,7 @@ pub fn spawn_minimap_ui(
                     ))
                     .with_children(|b| {
                         b.spawn((
-                            Text::new("Tọa độ x, y"),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                            TextColor(TEXT_MUTED),
+                            BitmapText::label("Tọa độ x, y", 11.5, TEXT_MUTED),
                             MinimapCoordText,
                         ));
                     });
@@ -653,20 +644,14 @@ pub fn spawn_minimap_ui(
                     ))
                     .with_children(|btn| {
                         btn.spawn((
-                            Text::new("Đi"),
-                            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                            TextColor(TEXT_MAIN),
+                            BitmapText::label("Đi", 11.5, TEXT_MAIN),
                         ));
                     });
                 });
 
                 // Expanded-mode footer tip
                 root.spawn((
-                    Text::new("Click lên bản đồ hoặc nhập tọa độ + Enter để tự chạy · Tab/Esc để thu nhỏ"),
-                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                    TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                    TextColor(TEXT_MUTED),
+                    BitmapText::label("Click lên bản đồ hoặc nhập tọa độ + Enter để tự chạy · Tab/Esc để thu nhỏ", 11.5, TEXT_MUTED),
                     Node {
                         display: Display::None,
                         ..default()
@@ -733,7 +718,7 @@ pub fn sync_minimap_asset(
     }
 }
 
-fn try_submit_coord(state: &mut MinimapState, chat: &mut crate::jx_features::ChatState, audio: &Audio) {
+fn try_submit_coord(state: &mut MinimapState, chat: &mut crate::chat_ui::ChatState, audio: &Audio) {
     let Some((hx, hy)) = parse_coord_input(&state.coord_input) else {
         chat.push_sys("Nhập 2 số tọa độ hợp lệ, ví dụ: 186 195 hoặc 186, 195");
         return;
@@ -760,7 +745,7 @@ pub fn update_minimap_input(
     mouse: Res<ButtonInput<MouseButton>>,
     f: Res<Form>,
     dialog: Res<DialogState>,
-    mut chat: ResMut<crate::jx_features::ChatState>,
+    mut chat: ResMut<crate::chat_ui::ChatState>,
     audio: Res<Audio>,
     mut state: ResMut<MinimapState>,
     mut wm: ResMut<crate::jx_features::WorldMapState>,
@@ -957,7 +942,7 @@ pub fn sync_minimap_coord_ui(
     f: Res<Form>,
     state: Res<MinimapState>,
     mut box_q: Query<&mut BorderColor, (With<MinimapCoordBox>, Without<MinimapGoBtn>)>,
-    mut txt_q: Query<(&mut Text, &mut TextColor), With<MinimapCoordText>>,
+    mut txt_q: Query<&mut BitmapText, With<MinimapCoordText>>,
     mut go_q: Query<(&mut BackgroundColor, &mut BorderColor), (With<MinimapGoBtn>, Without<MinimapCoordBox>)>,
 ) {
     if !f.in_game {
@@ -978,9 +963,9 @@ pub fn sync_minimap_coord_ui(
     } else {
         ("Tọa độ x, y".into(), TEXT_MUTED)
     };
-    for (mut txt, mut col) in &mut txt_q {
-        txt.0 = display_txt.clone();
-        col.0 = txt_col;
+    for mut txt in &mut txt_q {
+        txt.text = display_txt.clone();
+        txt.color = txt_col;
     }
     for (mut bg, mut border) in &mut go_q {
         bg.0 = if state.go_was_hot { BG_BTN_HOVER } else { BG_BTN };
@@ -1095,8 +1080,8 @@ pub fn sync_minimap_ui(
             Without<MinimapCoordRow>,
         ),
     >,
-    mut title_q: Query<&mut Text, (With<MinimapTitle>, Without<MinimapToggleLabel>)>,
-    mut toggle_lbl_q: Query<&mut Text, (With<MinimapToggleLabel>, Without<MinimapTitle>)>,
+    mut title_q: Query<&mut BitmapText, (With<MinimapTitle>, Without<MinimapToggleLabel>)>,
+    mut toggle_lbl_q: Query<&mut BitmapText, (With<MinimapToggleLabel>, Without<MinimapTitle>)>,
     mut aux_q: Query<
         (&mut Node, Option<&MinimapFooter>, Option<&MinimapCoordRow>),
         (
@@ -1244,10 +1229,10 @@ pub fn sync_minimap_ui(
         map_name
     };
     for mut t in &mut title_q {
-        t.0 = title_str.clone();
+        t.text = title_str.clone();
     }
     for mut t in &mut toggle_lbl_q {
-        t.0 = if state.expanded {
+        t.text = if state.expanded {
             "Thu nhỏ".into()
         } else {
             String::new()

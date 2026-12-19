@@ -15,7 +15,8 @@ use crate::dialog_ui::DialogState;
 use crate::esc_menu::EscMenuState;
 use crate::hud_ui::{InGameUiState, SkillsPanel, StatusPanel};
 use crate::inv_ui::{HeldOrigin, InventoryPanel, InventoryState};
-use crate::jx_features::{ChatState, ShopState, WorldMapState};
+use crate::chat_ui::ChatState;
+use crate::jx_features::{ShopState, WorldMapState};
 use crate::minimap::MinimapState;
 use crate::p0_ui::{AutoSettingsPanelRoot, DaTauPanelRoot, P0State, StoreBoxPanelRoot};
 use crate::quest_ui::{QuestJournalState, QuestPanel};
@@ -146,6 +147,11 @@ impl UiPointerState {
     #[inline]
     pub fn allows_right(&self, kind: UiSurfaceKind) -> bool {
         !self.right_consumed && self.allows(kind)
+    }
+
+    /// Another window is under the pointer, over the messages of the chat.
+    pub fn covers_chat(&self) -> bool {
+        !matches!(self.top_surface, None | Some(UiSurfaceKind::Chat))
     }
 
     #[inline]

@@ -5,6 +5,8 @@
 //! Glyphs are indexed by TCVN3 byte. Level 7 is the letter body, any other
 //! non-zero level is its outline, and each takes its own colour.
 
+use std::collections::HashMap;
+
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 
@@ -170,32 +172,47 @@ impl AsfFont {
     }
 
     /// Rows that the marks of `bytes` need above the line.
-    fn rise_of(&self, bytes: &[u8]) -> usize {
-        if bytes.iter().any(|&b| capital_index(b).is_some()) { self.rise } else { 0 }
+    fn rise_of(&self, mut bytes: impl Iterator<Item = u8>) -> usize {
+        if bytes.any(|b| capital_index(b).is_some()) { self.rise } else { 0 }
     }
 
-    /// Draw one line. The canvas is one cell wider than the text so the last
-    /// outline is not cut.
-    fn render(&self, bytes: &[u8], color_of: impl Fn(usize) -> ([u8; 4], [u8; 4])) -> Image {
-        let w = self.advance(bytes.len()) + self.width;
-        let rise = self.rise_of(bytes);
-        let rows = self.height + rise;
+    /// Distance between two lines of one text, as in the original list boxes.
+    pub fn line_step(&self) -> usize {
+        self.height + 1
+    }
+
+    /// Draw lines of `(byte, body colour, outline colour)`. The canvas is one cell wider
+    /// than the text so the last outline is not cut.
+    fn render(&self, lines: &[Vec<Glyph>], align: Align) -> Image {
+        let columns = lines.iter().map(Vec::len).max().unwrap_or(0);
+        let w = self.advance(columns) + self.width;
+        let rise = lines.first().map_or(0, |l| self.rise_of(l.iter().map(|g| g.0)));
+        let rows = rise + self.height + lines.len().saturating_sub(1) * self.line_step();
         let mut rgba = vec![0u8; w * rows * 4];
         // Outlines first: a neighbour's outline must not cover a letter body.
         for body_pass in [false, true] {
-            for (n, &b) in bytes.iter().enumerate() {
-                let (px, skip) = match capital_index(b) {
-                    Some(i) => (self.capitals.get(i).and_then(Option::as_deref), 0),
-                    None => (self.glyph(b), rise),
+            for (row, line) in lines.iter().enumerate() {
+                let spare = self.advance(columns) - self.advance(line.len());
+                let left = match align {
+                    Align::Left => 0,
+                    Align::Center => spare / 2,
+                    Align::Right => spare,
                 };
-                let Some(px) = px else { continue };
-                let (body, border) = color_of(n);
-                let color = if body_pass { body } else { border };
-                let x0 = self.advance(n);
-                for (i, &level) in px.iter().enumerate() {
-                    if level != 0 && (level == BODY) == body_pass {
-                        let o = ((i / self.width + skip) * w + x0 + i % self.width) * 4;
-                        rgba[o..o + 4].copy_from_slice(&color);
+                let top = rise + row * self.line_step();
+                for (n, &(b, body, border)) in line.iter().enumerate() {
+                    let (px, top) = match capital_index(b) {
+                        // Marks of the first line have their own rows, later ones use the gap above.
+                        Some(i) => (self.capitals.get(i).and_then(Option::as_deref), top.saturating_sub(self.rise)),
+                        None => (self.glyph(b), top),
+                    };
+                    let Some(px) = px else { continue };
+                    let color = if body_pass { body } else { border };
+                    let x0 = left + self.advance(n);
+                    for (i, &level) in px.iter().enumerate() {
+                        if level != 0 && (level == BODY) == body_pass {
+                            let o = ((i / self.width + top) * w + x0 + i % self.width) * 4;
+                            rgba[o..o + 4].copy_from_slice(&color);
+                        }
                     }
                 }
             }
@@ -351,6 +368,9 @@ pub fn wrap_words(text: &str, columns: usize) -> Vec<String> {
     lines
 }
 
+/// Sizes in `[FontList]` whose width is the size. 13 is the font of 12.
+const SIZES: [u32; 5] = [12, 14, 16, 17, 18];
+
 /// Fonts by the size the ini files ask for (`UiPubLicSetting.ini` `[FontList]`).
 #[derive(Resource, Default)]
 pub struct FontSet(Vec<(u32, AsfFont)>);
@@ -404,7 +424,10 @@ impl Align {
     }
 }
 
-/// One line of UI text. The owner sizes the `Node`; the line is aligned in it.
+/// A TCVN3 byte with its body and outline colours.
+type Glyph = (u8, [u8; 4], [u8; 4]);
+
+/// UI text of one or more lines. The owner sizes the `Node`; the text is aligned in it.
 #[derive(Component, Clone, PartialEq, Debug)]
 #[require(Node, BitmapTextChild)]
 pub struct BitmapText {
@@ -415,6 +438,58 @@ pub struct BitmapText {
     pub align: Align,
     /// One character drawn in its own body and outline colours.
     pub highlight: Option<(usize, Color, Color)>,
+    /// Other body colours: each one starts at a character of `text` and ends at the next.
+    pub spans: Vec<(usize, Color)>,
+    /// Breaks the text at spaces to this many half-width characters.
+    pub columns: Option<usize>,
+}
+
+impl BitmapText {
+    /// A label in the font size nearest to `px`.
+    pub fn label(text: impl Into<String>, px: f32, color: Color) -> Self {
+        Self { text: text.into(), size: px.round() as u32, color, ..default() }
+    }
+
+    /// Breaks the text to fit `px` pixels.
+    pub fn wrapped(mut self, px: f32) -> Self {
+        // The size of the font that `FontSet::get` gives.
+        let drawn = SIZES.into_iter().min_by_key(|s| s.abs_diff(self.size)).unwrap_or(self.size);
+        self.columns = Some((px / (drawn as f32 / 2.0)) as usize);
+        self
+    }
+
+    /// `None` when a character has no glyph.
+    fn glyphs(&self, text: &str) -> Option<Vec<Vec<Glyph>>> {
+        let rgba = |c: Color| c.to_srgba().to_u8_array();
+        let mut lines = vec![Vec::new()];
+        let mut color = self.color;
+        let mut spans = self.spans.iter().peekable();
+        let mut run = String::new();
+        let flush = |run: &mut String, color: Color, line: &mut Vec<Glyph>| {
+            let bytes = to_tcvn3(&std::mem::take(run))?;
+            line.extend(bytes.into_iter().map(|b| (b, rgba(color), rgba(self.border))));
+            Some(())
+        };
+        for (n, c) in text.chars().enumerate() {
+            while let Some(&(_, next)) = spans.next_if(|(at, _)| *at <= n) {
+                flush(&mut run, color, lines.last_mut()?)?;
+                color = next;
+            }
+            if c == '\n' {
+                flush(&mut run, color, lines.last_mut()?)?;
+                lines.push(Vec::new());
+            } else {
+                run.push(c);
+            }
+        }
+        flush(&mut run, color, lines.last_mut()?)?;
+        if let Some((at, body, border)) = self.highlight {
+            if let Some(g) = lines[0].get_mut(at) {
+                (g.1, g.2) = (rgba(body), rgba(border));
+            }
+        }
+        Some(lines)
+    }
 }
 
 impl Default for BitmapText {
@@ -426,13 +501,15 @@ impl Default for BitmapText {
             border: Color::BLACK,
             align: Align::Left,
             highlight: None,
+            spans: Vec::new(),
+            columns: None,
         }
     }
 }
 
-/// The child that shows the line, and whether it is the bitmap form.
+/// The child that shows the text with the image of the bitmap form, and the text it shows.
 #[derive(Component, Default)]
-pub struct BitmapTextChild(Option<(Entity, Option<Handle<Image>>)>);
+pub struct BitmapTextChild(Option<(Entity, Option<Handle<Image>>)>, Option<BitmapText>);
 
 pub fn sync_bitmap_texts(
     mut commands: Commands,
@@ -441,8 +518,12 @@ pub fn sync_bitmap_texts(
     mut images: ResMut<Assets<Image>>,
     mut q: Query<(Entity, &BitmapText, &mut BitmapTextChild, &mut Node), Changed<BitmapText>>,
 ) {
-    let rgba = |c: Color| c.to_srgba().to_u8_array();
     for (entity, t, mut child, mut node) in &mut q {
+        // Many panels write their labels every frame.
+        if child.1.as_ref() == Some(t) {
+            continue;
+        }
+        child.1 = Some(t.clone());
         let justify = match t.align {
             Align::Left => JustifyContent::FlexStart,
             Align::Center => JustifyContent::Center,
@@ -451,28 +532,40 @@ pub fn sync_bitmap_texts(
         if node.justify_content != justify {
             node.justify_content = justify;
         }
-        let Some((bytes, font)) = to_tcvn3(&t.text).zip(fonts.get(t.size)) else {
+        let wrapped = t.columns.map(|c| wrap_words(&t.text, c).join("\n"));
+        let text = wrapped.as_ref().unwrap_or(&t.text);
+        let Some((lines, font)) = t.glyphs(text).zip(fonts.get(t.size)) else {
             // Mixing two fonts in one line reads badly, so the whole line switches.
             if let Some((old, _)) = child.0.take() {
                 commands.entity(old).despawn();
             }
+            let chars: Vec<char> = text.chars().collect();
+            let style = |color: Color| {
+                let font = TextFont { font: noto.0.clone().into(), font_size: FontSize::Px(t.size as f32), ..default() };
+                (font, TextColor(color))
+            };
+            let part = |from: usize, to: usize| -> String {
+                chars[from.min(chars.len())..to.min(chars.len()).max(from.min(chars.len()))].iter().collect()
+            };
+            let end = |i: usize| t.spans.get(i).map_or(chars.len(), |s| s.0);
             let label = commands
                 .spawn((
-                    Text::new(t.text.clone()),
+                    Text::new(part(0, end(0))),
                     TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                    TextFont { font: noto.0.clone().into(), font_size: FontSize::Px(t.size as f32), ..default() },
-                    TextColor(t.color),
+                    style(t.color),
                     Node { flex_shrink: 0.0, ..default() },
                     ChildOf(entity),
                 ))
+                .with_children(|label| {
+                    for (i, &(from, color)) in t.spans.iter().enumerate() {
+                        label.spawn((TextSpan::new(part(from, end(i + 1))), style(color)));
+                    }
+                })
                 .id();
             child.0 = Some((label, None));
             continue;
         };
-        let image = font.render(&bytes, |n| match t.highlight {
-            Some((at, body, border)) if at == n => (rgba(body), rgba(border)),
-            _ => (rgba(t.color), rgba(t.border)),
-        });
+        let image = font.render(&lines, t.align);
         let line = Node {
             width: Val::Px(image.width() as f32),
             height: Val::Px(image.height() as f32),
@@ -480,7 +573,7 @@ pub fn sync_bitmap_texts(
             margin: UiRect {
                 right: Val::Px(-(font.width as f32)),
                 // Marks above the line must not push it down.
-                top: Val::Px(-(font.rise_of(&bytes) as f32)),
+                top: Val::Px(-(font.rise_of(lines[0].iter().map(|g| g.0)) as f32)),
                 ..default()
             },
             flex_shrink: 0.0,
@@ -501,6 +594,94 @@ pub fn sync_bitmap_texts(
             child.0 = Some((shown, Some(handle)));
         }
     }
+}
+
+/// A line of text in the game world, such as the name over a character.
+#[derive(Component, Clone, PartialEq, Debug)]
+#[require(Transform, Visibility)]
+pub struct WorldText {
+    pub text: String,
+    pub size: u32,
+    pub color: Color,
+}
+
+impl WorldText {
+    pub fn new(text: impl Into<String>, size: u32, color: Color) -> Self {
+        Self { text: text.into(), size, color }
+    }
+}
+
+/// Changes the colour only when it is another one, as a change draws the label again.
+pub fn recolor(label: &mut Mut<WorldText>, color: Color) {
+    if label.color != color {
+        label.color = color;
+    }
+}
+
+/// Drawn world lines. The body is white and the sprite colours it, so a name that changes
+/// its colour and a damage number that comes back use the same image.
+#[derive(Resource, Default)]
+pub struct WorldTextImages(HashMap<(String, u32), Handle<Image>>);
+
+/// Images kept; sprites on the screen hold their own handle.
+const WORLD_IMAGES_MAX: usize = 1024;
+
+pub fn sync_world_texts(
+    mut commands: Commands,
+    fonts: Res<FontSet>,
+    noto: Res<CjkFont>,
+    mut images: ResMut<Assets<Image>>,
+    mut cache: ResMut<WorldTextImages>,
+    q: Query<(Entity, &WorldText), Changed<WorldText>>,
+) {
+    for (entity, t) in &q {
+        let Ok(mut e) = commands.get_entity(entity) else { continue };
+        let key = (t.text.clone(), t.size);
+        let image = cache.0.get(&key).cloned().or_else(|| {
+            let font = fonts.get(t.size)?;
+            let white = BitmapText { text: t.text.clone(), size: t.size, ..default() };
+            let handle = images.add(trim_sides(&font.render(&white.glyphs(&t.text)?, Align::Center)));
+            if cache.0.len() >= WORLD_IMAGES_MAX {
+                cache.0.clear();
+            }
+            cache.0.insert(key, handle.clone());
+            Some(handle)
+        });
+        match image {
+            Some(image) => {
+                e.try_insert(Sprite { image, color: t.color, ..default() });
+                e.try_remove::<Text2d>();
+            }
+            None => {
+                e.try_insert((
+                    Text2d::new(t.text.clone()),
+                    TextLayout { linebreak: LineBreak::NoWrap, ..default() },
+                    TextFont { font: noto.0.clone().into(), font_size: FontSize::Px(t.size as f32), ..default() },
+                    TextColor(t.color),
+                ));
+                e.try_remove::<Sprite>();
+            }
+        }
+    }
+}
+
+/// Cuts the empty columns at the sides, so that the middle of the image is the middle of the
+/// text. The size is even: a centred odd image would be between two pixels.
+fn trim_sides(img: &Image) -> Image {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let src = img.data.as_deref().unwrap_or_default();
+    let inked = |x: &usize| (0..h).any(|y| src[(y * w + x) * 4 + 3] != 0);
+    let left = (0..w).find(inked).unwrap_or(0);
+    let right = (0..w).rev().find(inked).map_or(left + 1, |x| x + 1);
+    let (tw, th) = ((right - left).next_multiple_of(2), h.next_multiple_of(2));
+    let mut out = vec![0u8; tw * th * 4];
+    for y in 0..h {
+        let from = (y * w + left) * 4;
+        out[y * tw * 4..][..(right - left) * 4].copy_from_slice(&src[from..from + (right - left) * 4]);
+    }
+    let mut img = rgba_image(tw as u32, th as u32, out);
+    img.sampler = ImageSampler::nearest();
+    img
 }
 
 #[cfg(test)]
@@ -613,7 +794,7 @@ mod tests {
         for name in FILES {
             let font = AsfFont::parse(&bytes(name)).unwrap();
             let line = to_tcvn3(&format!("{TONED_CAPITALS} NHIỆM VỤ Ấn Ảnh")).unwrap();
-            let img = font.render(&line, |_| ([255, 255, 255, 255], [0, 0, 0, 255]));
+            let img = font.render(&[line.iter().map(|&b| (b, [255; 4], [0, 0, 0, 255])).collect()], Align::Left);
             let mut out = format!("P6\n{} {}\n255\n", img.width(), img.height()).into_bytes();
             out.extend(img.data.unwrap().chunks(4).flat_map(|p| if p[3] == 0 { [90, 110, 90] } else { [p[0], p[1], p[2]] }));
             std::fs::write(Path::new(&dir).join(format!("{name}.ppm")), out).unwrap();
@@ -624,7 +805,7 @@ mod tests {
     fn rendered_text_has_body_and_outline_colours() {
         let font = AsfFont::parse(&bytes("gbk_fs14.fnt")).unwrap();
         let line = to_tcvn3("Trang bị Hoàng Kim").unwrap();
-        let img = font.render(&line, |_| ([255, 0, 0, 255], [0, 0, 255, 255]));
+        let img = font.render(&[line.iter().map(|&b| (b, [255, 0, 0, 255], [0, 0, 255, 255])).collect()], Align::Left);
         assert_eq!(img.width() as usize, 18 * 7 + 14);
         let px: Vec<&[u8]> = img.data.as_ref().unwrap().chunks(4).collect();
         assert!(px.contains(&&[255u8, 0, 0, 255][..]));
@@ -632,10 +813,53 @@ mod tests {
     }
 
     #[test]
+    fn spans_and_line_breaks_keep_their_colours() {
+        let red = Color::srgb(1.0, 0.0, 0.0);
+        let t = BitmapText { text: "Ấn\nab".into(), spans: vec![(1, red), (4, Color::WHITE)], ..default() };
+        let lines = t.glyphs(&t.text).unwrap();
+        let reds: Vec<Vec<bool>> = lines.iter().map(|l| l.iter().map(|g| g.1 == [255, 0, 0, 255]).collect()).collect();
+        assert_eq!(reds, [[false, true], [true, false]]);
+        let font = AsfFont::parse(&bytes("gbk_fs12.fnt")).unwrap();
+        let img = font.render(&lines, Align::Left);
+        let one = font.render(&lines[..1], Align::Left);
+        assert_eq!((img.width(), img.height()), (one.width(), one.height() + font.line_step() as u32));
+    }
+
+    #[test]
+    fn the_same_damage_number_uses_one_image_in_any_colour() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .init_resource::<WorldTextImages>()
+            .insert_resource(CjkFont(Handle::default()))
+            .insert_resource(FontSet::load(&client_files()))
+            .add_systems(Update, sync_world_texts);
+        let ids: Vec<Entity> = [Color::WHITE, Color::BLACK]
+            .map(|c| app.world_mut().spawn(WorldText::new("-125", 18, c)).id())
+            .to_vec();
+        let chinese = app.world_mut().spawn(WorldText::new("张三", 12, Color::WHITE)).id();
+        app.update();
+        for step in 0..30 {
+            app.world_mut().get_mut::<WorldText>(ids[0]).unwrap().color = Color::srgba(1.0, 1.0, 1.0, step as f32 / 30.0);
+            app.update();
+        }
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), 1);
+        let sprite = app.world().get::<Sprite>(ids[1]).unwrap();
+        assert_eq!(sprite.color, Color::BLACK);
+        let image = app.world().resource::<Assets<Image>>().get(&sprite.image).unwrap();
+        assert!(image.width().is_multiple_of(2) && image.height().is_multiple_of(2));
+        assert!(app.world().get::<Text2d>(chinese).is_some() && app.world().get::<Sprite>(chinese).is_none());
+    }
+
+    #[test]
     fn font_list_maps_sizes_to_files() {
         let fonts = FontSet::load(&client_files());
         for (size, width) in [(12, 12), (13, 12), (14, 14), (16, 16), (17, 17), (18, 18)] {
             assert_eq!(fonts.get(size).unwrap().width, width);
+        }
+        for px in [9.0, 10.5, 12.5, 14.5, 16.0, 18.0] {
+            let label = BitmapText::label("", px, Color::WHITE).wrapped(240.0);
+            let drawn = fonts.get(label.size).unwrap();
+            assert!(drawn.advance(label.columns.unwrap()) <= 240, "{px}");
         }
     }
 

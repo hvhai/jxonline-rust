@@ -1,5 +1,6 @@
 //! Member HP rows at the left side of the screen.
 
+use crate::bitmap_font::BitmapText;
 use super::*;
 
 /// Most rows: 7 members besides the local player.
@@ -56,7 +57,7 @@ pub struct TeamHpName(usize);
 pub struct TeamHpFill(usize);
 
 /// Member HP rows below the top HUD. No pointer surface: clicks go to the world.
-pub fn spawn_team_hp(commands: &mut Commands, font: Handle<Font>) {
+pub fn spawn_team_hp(commands: &mut Commands) {
     commands
         .spawn((
             Node {
@@ -83,9 +84,7 @@ pub fn spawn_team_hp(commands: &mut Commands, font: Handle<Font>) {
                 ))
                 .with_children(|row| {
                     row.spawn((
-                        Text::new(""),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                        TextColor(TEXT_MAIN),
+                        BitmapText::label("", 13.0, TEXT_MAIN),
                         TeamHpName(i),
                     ));
                     row.spawn((
@@ -109,7 +108,7 @@ pub fn sync_team_hp(
     f: Res<Form>,
     team: Res<TeamState>,
     mut row_q: Query<(&TeamHpRow, &mut Node), Without<TeamHpFill>>,
-    mut name_q: Query<(&TeamHpName, &mut Text, &mut TextColor)>,
+    mut name_q: Query<(&TeamHpName, &mut BitmapText)>,
     mut fill_q: Query<(&TeamHpFill, &mut Node, &mut BackgroundColor), Without<TeamHpRow>>,
 ) {
     let my_world = f.spawn.map(|s| s.0).unwrap_or(0);
@@ -120,12 +119,12 @@ pub fn sync_team_hp(
             node.display = want;
         }
     }
-    for (n, mut text, mut color) in &mut name_q {
+    for (n, mut text) in &mut name_q {
         let Some(row) = rows.get(n.0) else { continue };
-        if text.0 != row.label {
-            text.0 = row.label.clone();
+        if text.text != row.label {
+            text.text = row.label.clone();
         }
-        set_if_neq!(color.0, if row.grey { GREY } else { TEXT_MAIN });
+        set_if_neq!(text.color, if row.grey { GREY } else { TEXT_MAIN });
     }
     for (fl, mut node, mut bg) in &mut fill_q {
         let Some(row) = rows.get(fl.0) else { continue };

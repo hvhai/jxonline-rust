@@ -64,6 +64,36 @@ pub fn parse_ini(text: &str) -> Vec<Section> {
     out
 }
 
+/// A layout file of `Ui/ui3`.
+pub struct Ini(Vec<Section>);
+
+impl Ini {
+    pub fn load(files: &Files, name: &str) -> Self {
+        let path = format!(r"\Ui\ui3\{name}.ini");
+        let text = files.text(&path).unwrap_or_else(|| {
+            warn!("missing layout {path}");
+            String::new()
+        });
+        Self(parse_ini(&text))
+    }
+
+    fn find(&self, name: &str) -> Option<&Section> {
+        self.0.iter().find(|s| s.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn rect(&self, name: &str) -> Rect4 {
+        self.find(name).map(Section::rect).unwrap_or_default()
+    }
+
+    pub fn num(&self, name: &str, key: &str) -> f32 {
+        self.find(name).and_then(|s| s.num(key)).unwrap_or(0.0)
+    }
+
+    pub fn color(&self, name: &str, key: &str) -> Color {
+        self.find(name).and_then(|s| s.color(key)).unwrap_or(Color::WHITE)
+    }
+}
+
 /// Load a single frame of a `.spr` file as a Bevy `Handle<Image>` for `ImageNode`.
 pub fn load_spr_frame(
     files: &Files,

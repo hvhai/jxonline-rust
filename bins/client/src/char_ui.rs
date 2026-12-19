@@ -13,9 +13,10 @@ use bevy::prelude::*;
 use jx_role::{normalize_series_sex, series_starter_stats, MAX_ROLES_PER_ACCOUNT};
 use jx_spr::Spr;
 
+use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::files::{full_frame_image, rgba_image, Files};
-use crate::{CjkFont, Form, Net};
+use crate::{Form, Net};
 
 const BG_BACKDROP: Color = Color::srgba(0.02, 0.02, 0.025, 0.72);
 const BG_PANEL: Color = Color::srgba(0.065, 0.058, 0.050, 0.92);
@@ -563,7 +564,6 @@ pub fn play_role_voice(
 
 fn spawn_btn(
     parent: &mut ChildSpawnerCommands,
-    font: &Handle<Font>,
     kind: CharBtnKind,
     label: &str,
     w: Val,
@@ -589,17 +589,7 @@ fn spawn_btn(
         ))
         .with_children(|b| {
             b.spawn((
-                Text::new(label),
-                TextLayout {
-                    linebreak: LineBreak::NoWrap,
-                    ..default()
-                },
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(font_px),
-                    ..default()
-                },
-                TextColor(TEXT_GOLD),
+                BitmapText::label(label, font_px, TEXT_GOLD),
                 CharTextTag::BtnLabel(kind),
             ));
         });
@@ -607,7 +597,6 @@ fn spawn_btn(
 
 fn spawn_char_screen(
     commands: &mut Commands,
-    font: Handle<Font>,
     assets: &CharUiAssets,
     win_w: f32,
     win_h: f32,
@@ -672,31 +661,11 @@ fn spawn_char_screen(
                     ))
                     .with_children(|hdr| {
                         hdr.spawn((
-                            Text::new(""),
-                            TextLayout {
-                                linebreak: LineBreak::NoWrap,
-                                ..default()
-                            },
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(17.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_GOLD),
+                            BitmapText::label("", 17.0, TEXT_GOLD),
                             CharTextTag::HeaderTitle,
                         ));
                         hdr.spawn((
-                            Text::new(""),
-                            TextLayout {
-                                linebreak: LineBreak::NoWrap,
-                                ..default()
-                            },
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(13.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_JADE),
+                            BitmapText::label("", 13.0, TEXT_JADE),
                             CharTextTag::AccountTitle,
                         ));
                     });
@@ -774,33 +743,13 @@ fn spawn_char_screen(
                                 })
                                 .with_children(|title_row| {
                                     title_row.spawn((
-                                        Text::new(""),
-                                        TextLayout {
-                                            linebreak: LineBreak::NoWrap,
-                                            ..default()
-                                        },
-                                        TextFont {
-                                            font: font.clone().into(),
-                                            font_size: FontSize::Px(16.0),
-                                            ..default()
-                                        },
-                                        TextColor(TEXT_GOLD),
+                                        BitmapText::label("", 16.0, TEXT_GOLD),
                                         CharTextTag::PlaceTitle,
                                     ));
                                 });
 
                                 left.spawn((
-                                    Text::new(""),
-                                    TextLayout {
-                                        linebreak: LineBreak::WordBoundary,
-                                        ..default()
-                                    },
-                                    TextFont {
-                                        font: font.clone().into(),
-                                        font_size: FontSize::Px(13.0),
-                                        ..default()
-                                    },
-                                    TextColor(TEXT_MAIN),
+                                    BitmapText::label("", 13.0, TEXT_MAIN).wrapped(360.0),
                                     CharTextTag::PlaceDesc,
                                 ));
                             });
@@ -822,23 +771,12 @@ fn spawn_char_screen(
                             ))
                             .with_children(|right| {
                                 right.spawn((
-                                    Text::new("Danh sách Tân Thủ Thôn:"),
-                                    TextLayout {
-                                        linebreak: LineBreak::NoWrap,
-                                        ..default()
-                                    },
-                                    TextFont {
-                                        font: font.clone().into(),
-                                        font_size: FontSize::Px(14.5),
-                                        ..default()
-                                    },
-                                    TextColor(TEXT_GOLD),
+                                    BitmapText::label("Danh sách Tân Thủ Thôn:", 14.5, TEXT_GOLD),
                                 ));
 
                                 for (v_idx, place) in assets.places.iter().enumerate() {
                                     spawn_btn(
                                         right,
-                                        &font,
                                         CharBtnKind::Village(v_idx),
                                         &place.name_vi,
                                         Val::Percent(100.0),
@@ -858,7 +796,6 @@ fn spawn_char_screen(
                         .with_children(|row| {
                             spawn_btn(
                                 row,
-                                &font,
                                 CharBtnKind::NativeCancel,
                                 "Quay lại chọn nhân vật",
                                 Val::Px(220.0),
@@ -868,9 +805,8 @@ fn spawn_char_screen(
                             );
                             spawn_btn(
                                 row,
-                                &font,
                                 CharBtnKind::NativeOk,
-                                "Tiếp tục tạo nhân vật →",
+                                "Tiếp tục tạo nhân vật >",
                                 Val::Px(240.0),
                                 40.0,
                                 15.0,
@@ -895,17 +831,7 @@ fn spawn_char_screen(
                     ))
                     .with_children(|cr| {
                         cr.spawn((
-                            Text::new("Thôn sinh ra: Ba Lăng Huyện"),
-                            TextLayout {
-                                linebreak: LineBreak::NoWrap,
-                                ..default()
-                            },
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(13.5),
-                                ..default()
-                            },
-                            TextColor(TEXT_JADE),
+                            BitmapText::label("Thôn sinh ra: Ba Lăng Huyện", 13.5, TEXT_JADE),
                             CharTextTag::CreatePlaceLabel,
                         ));
 
@@ -939,17 +865,7 @@ fn spawn_char_screen(
                                 ))
                                 .with_children(|m| {
                                     m.spawn((
-                                        Text::new("Nhân vật Nam"),
-                                        TextLayout {
-                                            linebreak: LineBreak::NoWrap,
-                                            ..default()
-                                        },
-                                        TextFont {
-                                            font: font.clone().into(),
-                                            font_size: FontSize::Px(14.5),
-                                            ..default()
-                                        },
-                                        TextColor(TEXT_GOLD),
+                                        BitmapText::label("Nhân vật Nam", 14.5, TEXT_GOLD),
                                         CharTextTag::BtnLabel(CharBtnKind::Sex(0)),
                                     ));
                                     m.spawn(Node {
@@ -973,17 +889,7 @@ fn spawn_char_screen(
                                         ));
                                     });
                                     m.spawn((
-                                        Text::new(""),
-                                        TextLayout {
-                                            linebreak: LineBreak::NoWrap,
-                                            ..default()
-                                        },
-                                        TextFont {
-                                            font: font.clone().into(),
-                                            font_size: FontSize::Px(12.0),
-                                            ..default()
-                                        },
-                                        TextColor(TEXT_WARN),
+                                        BitmapText::label("", 12.0, TEXT_WARN),
                                         CharTextTag::GenderHint(0),
                                     ));
                                 });
@@ -1028,17 +934,7 @@ fn spawn_char_screen(
                                                 ));
                                             }
                                             b.spawn((
-                                                Text::new(format!("Hệ {}", series_name(s))),
-                                                TextLayout {
-                                                    linebreak: LineBreak::NoWrap,
-                                                    ..default()
-                                                },
-                                                TextFont {
-                                                    font: font.clone().into(),
-                                                    font_size: FontSize::Px(15.0),
-                                                    ..default()
-                                                },
-                                                TextColor(series_color(s)),
+                                                BitmapText::label(format!("Hệ {}", series_name(s)), 15.0, series_color(s)),
                                                 CharTextTag::BtnLabel(CharBtnKind::Series(s)),
                                             ));
                                         });
@@ -1066,17 +962,7 @@ fn spawn_char_screen(
                                 ))
                                 .with_children(|fem| {
                                     fem.spawn((
-                                        Text::new("Nhân vật Nữ"),
-                                        TextLayout {
-                                            linebreak: LineBreak::NoWrap,
-                                            ..default()
-                                        },
-                                        TextFont {
-                                            font: font.clone().into(),
-                                            font_size: FontSize::Px(14.5),
-                                            ..default()
-                                        },
-                                        TextColor(TEXT_GOLD),
+                                        BitmapText::label("Nhân vật Nữ", 14.5, TEXT_GOLD),
                                         CharTextTag::BtnLabel(CharBtnKind::Sex(1)),
                                     ));
                                     fem.spawn(Node {
@@ -1100,17 +986,7 @@ fn spawn_char_screen(
                                         ));
                                     });
                                     fem.spawn((
-                                        Text::new(""),
-                                        TextLayout {
-                                            linebreak: LineBreak::NoWrap,
-                                            ..default()
-                                        },
-                                        TextFont {
-                                            font: font.clone().into(),
-                                            font_size: FontSize::Px(12.0),
-                                            ..default()
-                                        },
-                                        TextColor(TEXT_WARN),
+                                        BitmapText::label("", 12.0, TEXT_WARN),
                                         CharTextTag::GenderHint(1),
                                     ));
                                 });
@@ -1130,17 +1006,7 @@ fn spawn_char_screen(
                         ))
                         .with_children(|prev| {
                             prev.spawn((
-                                Text::new(""),
-                                TextLayout {
-                                    linebreak: LineBreak::WordBoundary,
-                                    ..default()
-                                },
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(12.5),
-                                    ..default()
-                                },
-                                TextColor(TEXT_MAIN),
+                                BitmapText::label("", 12.5, TEXT_MAIN).wrapped(520.0),
                                 CharTextTag::LoreAndStats,
                             ));
                         });
@@ -1162,30 +1028,10 @@ fn spawn_char_screen(
                         ))
                         .with_children(|box_n| {
                             box_n.spawn((
-                                Text::new("Tên nhân vật:"),
-                                TextLayout {
-                                    linebreak: LineBreak::NoWrap,
-                                    ..default()
-                                },
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(14.0),
-                                    ..default()
-                                },
-                                TextColor(TEXT_DIM),
+                                BitmapText::label("Tên nhân vật:", 14.0, TEXT_DIM),
                             ));
                             box_n.spawn((
-                                Text::new("_"),
-                                TextLayout {
-                                    linebreak: LineBreak::NoWrap,
-                                    ..default()
-                                },
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(16.5),
-                                    ..default()
-                                },
-                                TextColor(TEXT_GOLD),
+                                BitmapText::label("_", 16.5, TEXT_GOLD),
                                 CharTextTag::NameInput,
                             ));
                         });
@@ -1198,9 +1044,8 @@ fn spawn_char_screen(
                         .with_children(|row| {
                             spawn_btn(
                                 row,
-                                &font,
                                 CharBtnKind::CancelCreate,
-                                "← Đổi thôn sinh ra",
+                                "< Đổi thôn sinh ra",
                                 Val::Px(210.0),
                                 38.0,
                                 14.5,
@@ -1208,7 +1053,6 @@ fn spawn_char_screen(
                             );
                             spawn_btn(
                                 row,
-                                &font,
                                 CharBtnKind::ConfirmCreate,
                                 "Xác nhận tạo nhân vật",
                                 Val::Px(230.0),
@@ -1230,17 +1074,7 @@ fn spawn_char_screen(
                     })
                     .with_children(|st| {
                         st.spawn((
-                            Text::new(""),
-                            TextLayout {
-                                linebreak: LineBreak::WordBoundary,
-                                ..default()
-                            },
-                            TextFont {
-                                font: font.into(),
-                                font_size: FontSize::Px(13.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_JADE),
+                            BitmapText::label("", 13.0, TEXT_JADE).wrapped(700.0),
                             CharTextTag::Status,
                         ));
                     });
@@ -1254,14 +1088,13 @@ pub fn sync_char_screen_lifecycle(
     f: Res<Form>,
     mut char_ui: ResMut<CharSelectState>,
     assets: Res<CharUiAssets>,
-    font: Res<CjkFont>,
     char_q: Query<Entity, With<CharSelectUi>>,
 ) {
     let wanted = matches!(f.phase, LoginPhase::NativePlace | LoginPhase::CharCreate);
     if wanted && (!char_ui.spawned || char_q.is_empty()) {
         let (win_w, win_h) =
             win.iter().next().map(|w| (w.width(), w.height())).unwrap_or((1920.0, 1080.0));
-        spawn_char_screen(&mut commands, font.0.clone(), &assets, win_w, win_h);
+        spawn_char_screen(&mut commands, &assets, win_w, win_h);
         char_ui.spawned = true;
     } else if !wanted && (char_ui.spawned || !char_q.is_empty()) {
         for e in &char_q {
@@ -1710,7 +1543,7 @@ pub fn sync_char_texts(
     f: Res<Form>,
     char_ui: Res<CharSelectState>,
     assets: Res<CharUiAssets>,
-    mut texts_q: Query<(&CharTextTag, &mut Text, &mut TextColor)>,
+    mut texts_q: Query<(&CharTextTag, &mut BitmapText)>,
 ) {
     if !matches!(
         f.phase,
@@ -1721,7 +1554,7 @@ pub fn sync_char_texts(
 
     let cur_place = assets.places.get(char_ui.selected_place_idx);
 
-    for (tag, mut text, mut color) in &mut texts_q {
+    for (tag, mut text) in &mut texts_q {
         match tag {
             CharTextTag::HeaderTitle => {
                 let s = match f.phase {
@@ -1729,8 +1562,8 @@ pub fn sync_char_texts(
                     LoginPhase::CharCreate => "Tạo Nhân Vật Mới — Chọn Ngũ Hành",
                     _ => "",
                 };
-                if text.0 != s {
-                    text.0 = s.to_string();
+                if text.text != s {
+                    text.text = s.to_string();
                 }
             }
             CharTextTag::AccountTitle => {
@@ -1740,22 +1573,22 @@ pub fn sync_char_texts(
                     char_ui.roles.len(),
                     MAX_ROLES_PER_ACCOUNT
                 );
-                if text.0 != s {
-                    text.0 = s;
+                if text.text != s {
+                    text.text = s;
                 }
             }
             CharTextTag::PlaceTitle => {
                 let s = cur_place
                     .map(|p| format!("{} (ID {})", p.name_vi, p.id))
                     .unwrap_or_default();
-                if text.0 != s {
-                    text.0 = s;
+                if text.text != s {
+                    text.text = s;
                 }
             }
             CharTextTag::PlaceDesc => {
                 let s = cur_place.map(|p| p.desc_vi.as_str()).unwrap_or("");
-                if text.0 != s {
-                    text.0 = s.to_string();
+                if text.text != s {
+                    text.text = s.to_string();
                 }
             }
             CharTextTag::CreatePlaceLabel => {
@@ -1763,8 +1596,8 @@ pub fn sync_char_texts(
                     .map(|p| format!("{} (ID {})", p.name_vi, p.id))
                     .unwrap_or_else(|| "Ba Lăng Huyện (53)".to_string());
                 let s = format!("Thôn sinh ra: {place_name}");
-                if text.0 != s {
-                    text.0 = s;
+                if text.text != s {
+                    text.text = s;
                 }
             }
             CharTextTag::GenderHint(sx) => {
@@ -1776,14 +1609,14 @@ pub fn sync_char_texts(
                         "Hệ Kim chỉ có Nam"
                     }
                 } else if char_ui.new_sex == *sx {
-                    "✓ Đang chọn"
+                    "Đang chọn"
                 } else {
                     "Bấm để chọn"
                 };
-                if text.0 != s {
-                    text.0 = s.to_string();
+                if text.text != s {
+                    text.text = s.to_string();
                 }
-                color.0 = if !allowed {
+                text.color = if !allowed {
                     TEXT_ERR
                 } else if char_ui.new_sex == *sx {
                     TEXT_JADE
@@ -1803,21 +1636,21 @@ pub fn sync_char_texts(
                     vt,
                     en
                 );
-                if text.0 != s {
-                    text.0 = s;
+                if text.text != s {
+                    text.text = s;
                 }
             }
             CharTextTag::NameInput => {
                 let s = format!("{}_", char_ui.new_name);
-                if text.0 != s {
-                    text.0 = s;
+                if text.text != s {
+                    text.text = s;
                 }
             }
             CharTextTag::Status => {
-                if text.0 != char_ui.status {
-                    text.0 = char_ui.status.clone();
+                if text.text != char_ui.status {
+                    text.text = char_ui.status.clone();
                 }
-                color.0 = if char_ui.is_error { TEXT_ERR } else { TEXT_JADE };
+                text.color = if char_ui.is_error { TEXT_ERR } else { TEXT_JADE };
             }
             CharTextTag::BtnLabel(kind) => {
                 let dim = match kind {
@@ -1826,7 +1659,7 @@ pub fn sync_char_texts(
                     }
                     _ => false,
                 };
-                color.0 = if let CharBtnKind::Series(s) = kind {
+                text.color = if let CharBtnKind::Series(s) = kind {
                     if char_ui.busy {
                         TEXT_DIM
                     } else {

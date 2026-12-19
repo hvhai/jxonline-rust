@@ -8,6 +8,7 @@ mod audio;
 mod bag_layout;
 mod bitmap_font;
 mod char_ui;
+mod chat_ui;
 mod cursor;
 mod dialog_ui;
 mod esc_menu;
@@ -25,6 +26,7 @@ mod p0_ui;
 mod pathfind;
 mod pregame_ui;
 mod quest_ui;
+mod rich_text;
 mod skill_tooltip;
 mod status_ui;
 mod ui;
@@ -32,6 +34,7 @@ mod ui_manager;
 mod vi;
 mod world;
 
+use bitmap_font::{recolor, WorldText};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -579,7 +582,7 @@ fn main() {
         .insert_resource(quest_ui::QuestJournalState::default())
         .insert_resource(jx_features::WorldMapState::default())
         .insert_resource(jx_features::ShopState::default())
-        .insert_resource(jx_features::ChatState::default())
+        .insert_resource(chat_ui::ChatState::default())
         .insert_resource(p0_ui::P0State::default())
         .insert_resource(p0_ui::EliteAuraAssets::default())
         .insert_resource(ui_manager::UiPointerState::default())
@@ -594,9 +597,18 @@ fn main() {
             (cursor::apply, cursor::hide_behind_item).before(bevy::window::CursorSystems::Update),
         )
         .add_systems(Last, inv_ui::animate_item_border_glows)
+        .init_resource::<bitmap_font::WorldTextImages>()
         .add_systems(PostUpdate, bitmap_font::sync_bitmap_texts.before(bevy::ui::UiSystems::Content))
+        .add_systems(PostUpdate, bitmap_font::sync_world_texts.before(bevy::camera::visibility::VisibilitySystems::CalculateBounds))
         .add_systems(PreUpdate, esc_menu::block_keys_under_esc_menu.after(bevy::input::InputSystems))
-        .add_systems(PostUpdate, return_to_login)
+        // First, so that no system has a command waiting for an entity that this removes.
+        .add_systems(
+            PostUpdate,
+            return_to_login
+                .before(options_ui::sync_options_window)
+                .before(bitmap_font::sync_bitmap_texts)
+                .before(bitmap_font::sync_world_texts),
+        )
         .add_systems(
             PostUpdate,
             (options_ui::sync_options_window, options_ui::sync_options_parts)
@@ -630,7 +642,7 @@ fn main() {
                         handle_warp,
                         minimap::sync_minimap_asset,
                         pathfind::sync_path_grid,
-                        dialog_ui::update_dialog_ui,
+                        dialog_ui::update_dialog_ui.run_if(resource_exists::<dialog_ui::DialogLayout>),
                         jx_features::update_shop_ui,
                         jx_features::update_world_map,
                         p0_ui::handle_p0_buttons_and_keys,
@@ -639,7 +651,7 @@ fn main() {
                         hud_ui::sync_button_states,
                         hud_ui::update_ui_input,
                         minimap::update_minimap_input,
-                        jx_features::update_chat_ui,
+                        chat_ui::update_chat_ui.run_if(resource_exists::<chat_ui::ChatLayout>),
                         team_ui::update_team_ui,
                         team_ui::update_team_panel,
                         esc_menu::update_esc_menu,
@@ -679,7 +691,8 @@ fn main() {
                         minimap::sync_minimap_ui,
                         minimap::sync_minimap_coord_ui,
                         minimap::sync_minimap_path_dots,
-                        dialog_ui::sync_dialog_ui,
+                        dialog_ui::sync_dialog_ui.run_if(resource_exists::<dialog_ui::DialogLayout>),
+                        chat_ui::sync_chat_ui.run_if(resource_exists::<chat_ui::ChatLayout>),
                         quest_ui::sync_quest_ui,
                         esc_menu::sync_esc_menu,
                         team_ui::sync_team_ui,
@@ -896,7 +909,7 @@ fn network(
     mut dialog: ResMut<dialog_ui::DialogState>,
     mut quests: ResMut<quest_ui::QuestJournalState>,
     mut shop: ResMut<jx_features::ShopState>,
-    mut chat: ResMut<jx_features::ChatState>,
+    mut chat: ResMut<chat_ui::ChatState>,
     mut p0: ResMut<p0_ui::P0State>,
     mut ui_state: ResMut<hud_ui::InGameUiState>,
     extras: NetExtras,
@@ -970,7 +983,7 @@ fn network(
                     trade_ui.my_locked = false;
                     trade_ui.their_locked = false;
                     trade_ui.pending_invite = None;
-                    chat.push_sys(format!("Mở giao dịch với [{}]. Gõ /dua <uid> [sl] để đưa đồ, /tien <số> để đưa tiền, /khoa để khóa và /huy để hủy.", trade_ui.other));
+                    chat.push_sys(format!("Mở giao dịch với [{}]. Gõ /dua [uid] [sl] để đưa đồ, /tien [số] để đưa tiền, /khoa để khóa và /huy để hủy.", trade_ui.other));
                 }
                 "trade_item" if parts.len() >= 6 => {
                     let side = parts[1];
@@ -1170,14 +1183,7 @@ fn network(
             let ch = it.next().unwrap_or("all");
             let sender = it.next().unwrap_or("Người chơi");
             let body = it.next().unwrap_or("");
-            let col = match ch {
-                "whisper" => Color::srgb(0.95, 0.55, 0.95),
-                "team" => Color::srgb(0.45, 0.85, 1.0),
-                "tong" => Color::srgb(0.98, 0.72, 0.30),
-                "faction" => Color::srgb(0.45, 0.95, 0.55),
-                _ => Color::WHITE,
-            };
-            chat.push(ch, format!("[{sender}]: {body}"), col);
+            chat.push(ch, sender, body);
             audio.play_ui(audio::UiSound::ChatMsg);
             continue;
         }
@@ -1397,11 +1403,22 @@ fn network(
                     | ["ok", "datau_complete"]
                     | ["ok", "datau_reward"]
                     | ["ok", "datau_cancel"]
+                    | ["ok", "say"]
             )
         {
             if parts[..2] == ["ok", "revive"] {
                 dialog.dead = false;
                 dialog.pending_revive = false;
+            }
+            // The item that made room goes to the mouse, as `KItemList::ExchangeItem` does.
+            let room = match parts[1] {
+                "bag_move" | "box_put" => Some(inv_ui::HeldOrigin::Bag),
+                "box_move" | "box_take" => Some(inv_ui::HeldOrigin::StoreBox),
+                _ => None,
+            };
+            let other = parts.get(3).and_then(|uid| uid.parse().ok());
+            if let (Some(origin), Some(uid), None) = (room, other, inv.held) {
+                inv.held = Some(inv_ui::HeldItem { origin, uid });
             }
             // already reflected in preceding lines
         } else if parts.len() == 4 && parts[..2] == ["fail", "blocked"] {
@@ -1519,6 +1536,9 @@ fn network(
                 "fail too_far" => "Khoảng cách quá xa, hãy tiến lại gần hơn!",
                 "fail safe_zone" => "Khu vực an toàn trong thành không thể chiến đấu!",
                 "fail skill_not_learned" => "Chưa học võ công này!",
+                // The server says why in a message of its own.
+                "fail no_team" | "fail no_faction" | "fail channel_closed" | "fail no_space" | "fail bag_no_space"
+                | "fail box_no_space" => "",
                 "fail wrong_weapon" | "fail horse_limit" | "fail no_horse" | "fail aura_skill" => "",
                 "fail not_attack_skill" => "Khinh công không dùng để tấn công — hãy nhấn Chuột phải hoặc Space để nhảy!",
                 "fail bag_full" => "Hành trang đã đầy (30/30), hãy vứt bớt vật phẩm!",
@@ -1581,7 +1601,6 @@ fn enter_game(
     win: Query<&Window>,
     files: Res<Files>,
     mut view: ResMut<world::MapView>,
-    font: Res<CjkFont>,
     mut images: ResMut<Assets<Image>>,
     mut audio: ResMut<audio::Audio>,
     mut ui_state: ResMut<hud_ui::InGameUiState>,
@@ -1624,7 +1643,6 @@ fn enter_game(
         &mut commands,
         &files,
         &mut images,
-        font.0.clone(),
         &f.role,
         open_panels,
         &mut ui_state,
@@ -1635,19 +1653,19 @@ fn enter_game(
     } else if show_tip {
         ui_state.inventory_open = true;
     }
-    inv_ui::spawn_inventory_panel(&mut commands, &files, &mut images, font.0.clone(), open_inv || show_tip);
+    inv_ui::spawn_inventory_panel(&mut commands, &files, &mut images, open_inv || show_tip);
     item_hover::spawn_item_hover(&mut commands);
-    skill_tooltip::spawn_skill_tooltip(&mut commands, font.0.clone());
-    minimap::spawn_minimap_ui(&mut commands, &files, &mut images, font.0.clone());
-    dialog_ui::spawn_dialog_ui(&mut commands, &files, &mut images, font.0.clone());
-    quest_ui::spawn_quest_panel(&mut commands, font.0.clone());
-    jx_features::spawn_world_map_ui(&mut commands, &files, &mut images, font.0.clone(), &mut wm);
-    jx_features::spawn_shop_ui(&mut commands, &files, &mut images, font.0.clone());
-    jx_features::spawn_chat_ui(&mut commands, font.0.clone());
+    skill_tooltip::spawn_skill_tooltip(&mut commands);
+    minimap::spawn_minimap_ui(&mut commands, &files, &mut images);
+    dialog_ui::spawn_dialog_ui(&mut commands, &files, &mut images);
+    quest_ui::spawn_quest_panel(&mut commands);
+    jx_features::spawn_world_map_ui(&mut commands, &files, &mut images, &mut wm);
+    jx_features::spawn_shop_ui(&mut commands, &files, &mut images);
+    chat_ui::spawn_chat_ui(&mut commands, &files, &mut images);
     esc_menu::spawn_esc_menu(&mut commands, &files, &mut images);
-    team_ui::spawn_team_ui(&mut commands, font.0.clone());
-    team_ui::spawn_team_panel(&mut commands, &files, &mut images, font.0.clone());
-    team_ui::spawn_team_hp(&mut commands, font.0.clone());
+    team_ui::spawn_team_ui(&mut commands);
+    team_ui::spawn_team_panel(&mut commands, &files, &mut images);
+    team_ui::spawn_team_hp(&mut commands);
     wm.current_world = wid;
     commands.spawn((
         Sprite::from_color(Color::srgba(0.98, 0.80, 0.25, 0.45), Vec2::new(42.0, 22.0)),
@@ -1735,10 +1753,7 @@ fn enter_game(
                 PlayerHpFill { max_w: 42.0 },
             ));
             parent.spawn((
-                Text2d::new(f.role.clone()),
-                TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                TextFont { font: font.0.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                TextColor(hud_ui::camp_name_color(0)),
+                WorldText::new(f.role.clone(), 12, hud_ui::camp_name_color(0)),
                 bevy::sprite::Anchor::CENTER,
                 Transform::from_xyz(0.0, 82.0, 150.0),
                 PlayerNameTag,
@@ -1948,7 +1963,7 @@ fn audio_hotkeys(
     f: Res<Form>,
     keys: Res<ButtonInput<KeyCode>>,
     minimap: Res<minimap::MinimapState>,
-    chat: Res<jx_features::ChatState>,
+    chat: Res<chat_ui::ChatState>,
     p0: Res<p0_ui::P0State>,
     mut audio: ResMut<audio::Audio>,
 ) {
@@ -1974,7 +1989,7 @@ struct NavParams<'w> {
     dialog: Res<'w, dialog_ui::DialogState>,
     loot: ResMut<'w, GroundLoot>,
     map_objs: ResMut<'w, MapObjs>,
-    chat: ResMut<'w, jx_features::ChatState>,
+    chat: ResMut<'w, chat_ui::ChatState>,
     p0: Res<'w, p0_ui::P0State>,
     shop: Res<'w, jx_features::ShopState>,
     catalog: Res<'w, hud_ui::SkillCatalog>,
@@ -2021,7 +2036,7 @@ fn plan_path_to(
     goal: Vec2,
     path_grid: &pathfind::PathGrid,
     view: &world::MapView,
-    chat: &mut jx_features::ChatState,
+    chat: &mut chat_ui::ChatState,
     notify_on_fail: bool,
 ) -> bool {
     let dist = p.pos.distance(goal);
@@ -3534,7 +3549,6 @@ fn show_npcs(
     mut commands: Commands,
     mut sync: ResMut<Sync>,
     mut registry: ResMut<NpcRegistry>,
-    font: Res<CjkFont>,
     files: Res<Files>,
     tables: Res<npcres::NpcTables>,
     audio: Res<audio::Audio>,
@@ -3550,7 +3564,7 @@ fn show_npcs(
         (Without<NpcMark>, Without<NpcLabel>, Without<NpcHpBg>, Without<NpcHpFill>, Without<Player>),
     >,
     mut label_q: Query<
-        (&NpcLabel, &mut Text2d, &mut TextColor),
+        (&NpcLabel, &mut WorldText),
         (Without<NpcMark>, Without<NpcAnim>, Without<NpcHpBg>, Without<NpcHpFill>, Without<Player>),
     >,
     mut hp_bg_q: Query<
@@ -3763,10 +3777,7 @@ fn show_npcs(
                         ));
                     }
                     parent.spawn((
-                        Text2d::new(label_str),
-                        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                        TextColor(base_color),
+                        WorldText::new(label_str, 12, base_color),
                         Transform::from_xyz(0.0, label_y, 150.0),
                         NpcLabel { id: n.id },
                     ));
@@ -3793,9 +3804,9 @@ fn show_npcs(
             })
     });
 
-    for (lbl, _t, mut color) in &mut label_q {
+    for (lbl, mut label) in &mut label_q {
         let Some(&(_, _, action, kind, _, _, _, elite)) = state_by_id.get(&lbl.id) else { continue };
-        color.0 = if action == NpcAction::Dead {
+        let color = if action == NpcAction::Dead {
             Color::srgba(0.65, 0.65, 0.65, 0.7)
         } else if targeted_id == Some(lbl.id) || hovered_id == Some(lbl.id) {
             if kind == 0 {
@@ -3812,6 +3823,7 @@ fn show_npcs(
         } else {
             Color::srgb(1.0, 1.0, 0.6)
         };
+        recolor(&mut label, color);
     }
 
     for (bg, mut vis) in &mut hp_bg_q {
@@ -3829,23 +3841,10 @@ fn show_npcs(
         }
     }
 
-    // Authentic `vt_blood.ini` floating damage/Miss popups (bold shadowed text, rises ~80px over 1.6s).
-    let mut spawn_float = |wx: f32, wy: f32, msg: String, color: Color, px: f32| {
-        // Drop shadow for crisp legibility over bright skill VFX
+    // Authentic `vt_blood.ini` floating damage/Miss popups (outlined text, rises ~80px over 1.6s).
+    let mut spawn_float = |wx: f32, wy: f32, msg: String, color: Color, px: u32| {
         commands.spawn((
-            Text2d::new(msg.clone()),
-            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-            TextFont { font: font.0.clone().into(), font_size: FontSize::Px(px), ..default() },
-            TextColor(Color::srgba(0.0, 0.0, 0.0, 0.88)),
-            bevy::sprite::Anchor::CENTER,
-            Transform::from_xyz(wx + 1.5, wy - 1.5, 209.5),
-            FloatingText { ttl: 1.6, max_ttl: 1.6 },
-        ));
-        commands.spawn((
-            Text2d::new(msg),
-            TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-            TextFont { font: font.0.clone().into(), font_size: FontSize::Px(px), ..default() },
-            TextColor(color),
+            WorldText::new(msg, px, color),
             bevy::sprite::Anchor::CENTER,
             Transform::from_xyz(wx, wy, 210.0),
             FloatingText { ttl: 1.6, max_ttl: 1.6 },
@@ -3863,16 +3862,16 @@ fn show_npcs(
                         .pending_hit_impacts
                         .push((last_attack_skill, Vec2::new(nx as f32, ny as f32)));
                     let (col, px) = if dmg >= 400 {
-                        (Color::srgb(1.0, 0.42, 0.12), 21.0)
+                        (Color::srgb(1.0, 0.42, 0.12), 21)
                     } else {
-                        (Color::srgb(1.0, 0.92, 0.25), 18.0)
+                        (Color::srgb(1.0, 0.92, 0.25), 18)
                     };
                     spawn_float(nx as f32, -(ny as f32) * 0.5 + 68.0, format!("-{dmg}"), col, px);
                 }
             }
             CombatEvent::Miss { id } => {
                 if let Some(&(_, _, _, _, nx, ny, _, _)) = state_by_id.get(&id) {
-                    spawn_float(nx as f32, -(ny as f32) * 0.5 + 68.0, "Miss".into(), Color::srgb(0.92, 0.92, 0.92), 16.0);
+                    spawn_float(nx as f32, -(ny as f32) * 0.5 + 68.0, "Miss".into(), Color::srgb(0.92, 0.92, 0.92), 16);
                 }
             }
             CombatEvent::Kill { id, exp, levels } => {
@@ -3892,10 +3891,10 @@ fn show_npcs(
                     } else {
                         (player_pos.x, player_wy)
                     };
-                    spawn_float(fx, fy + 88.0, format!("+{exp} EXP"), Color::srgb(0.45, 1.0, 0.45), 15.5);
+                    spawn_float(fx, fy + 88.0, format!("+{exp} EXP"), Color::srgb(0.45, 1.0, 0.45), 16);
                 }
                 if levels > 0 {
-                    spawn_float(player_pos.x, player_wy + 108.0, "THĂNG CẤP!".into(), Color::srgb(1.0, 0.88, 0.2), 15.5);
+                    spawn_float(player_pos.x, player_wy + 108.0, "THĂNG CẤP!".into(), Color::srgb(1.0, 0.88, 0.2), 16);
                 }
             }
             CombatEvent::PlayerHit { npc_id, dmg } => {
@@ -3909,7 +3908,7 @@ fn show_npcs(
                         audio.play_npc_action(res, NpcAction::Attack);
                     }
                 }
-                spawn_float(player_pos.x, -player_pos.y * 0.5 + 84.0, format!("-{dmg}"), Color::srgb(1.0, 0.22, 0.22), 18.0);
+                spawn_float(player_pos.x, -player_pos.y * 0.5 + 84.0, format!("-{dmg}"), Color::srgb(1.0, 0.22, 0.22), 18);
             }
             CombatEvent::PlayerMiss { npc_id } => {
                 if let Some(&(_, _, _, _, _, _, tpl, _)) = state_by_id.get(&npc_id) {
@@ -3917,7 +3916,7 @@ fn show_npcs(
                         audio.play_npc_action(res, NpcAction::Attack);
                     }
                 }
-                spawn_float(player_pos.x, -player_pos.y * 0.5 + 84.0, "Miss".into(), Color::srgb(0.80, 0.90, 1.0), 16.0);
+                spawn_float(player_pos.x, -player_pos.y * 0.5 + 84.0, "Miss".into(), Color::srgb(0.80, 0.90, 1.0), 16);
             }
         }
     }
@@ -3955,10 +3954,9 @@ fn sync_map_objs(
     mut map_objs: ResMut<MapObjs>,
     obj_cat: Res<ObjCatalog>,
     files: Res<Files>,
-    font: Res<CjkFont>,
     mut cache: ResMut<AnimCache>,
     mut images: ResMut<Assets<Image>>,
-    mut label_q: Query<(&MapObjLabel, &mut TextColor)>,
+    mut label_q: Query<(&MapObjLabel, &mut WorldText)>,
 ) {
     if let Some(list) = map_objs.fresh.take() {
         let wanted: HashSet<u32> = list.iter().map(|o| o.id).collect();
@@ -4040,10 +4038,7 @@ fn sync_map_objs(
                         ));
                     }
                     parent.spawn((
-                        Text2d::new(o.name.clone()),
-                        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(base_color),
+                        WorldText::new(o.name.clone(), 12, base_color),
                         Transform::from_xyz(0.0, label_y, 148.0),
                         MapObjLabel { id: o.id },
                     ));
@@ -4053,8 +4048,8 @@ fn sync_map_objs(
         }
     }
 
-    for (lbl, mut color) in &mut label_q {
-        color.0 = map_obj_label_color(map_objs.hovered_obj == Some(lbl.id));
+    for (lbl, mut label) in &mut label_q {
+        recolor(&mut label, map_obj_label_color(map_objs.hovered_obj == Some(lbl.id)));
     }
 }
 
@@ -4075,10 +4070,9 @@ fn sync_ground_drops(
     mut loot: ResMut<GroundLoot>,
     obj_cat: Res<ObjCatalog>,
     files: Res<Files>,
-    font: Res<CjkFont>,
     mut cache: ResMut<AnimCache>,
     mut images: ResMut<Assets<Image>>,
-    mut label_q: Query<(&GroundDropLabel, &mut TextColor)>,
+    mut label_q: Query<(&GroundDropLabel, &mut WorldText)>,
 ) {
     if let Some(list) = loot.fresh.take() {
         let wanted: HashSet<u32> = list.iter().map(|d| d.id).collect();
@@ -4132,10 +4126,7 @@ fn sync_ground_drops(
                         ));
                     }
                     parent.spawn((
-                        Text2d::new(d.name.clone()),
-                        TextLayout { linebreak: LineBreak::NoWrap, ..default() },
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                        TextColor(base_color),
+                        WorldText::new(d.name.clone(), 12, base_color),
                         Transform::from_xyz(0.0, 24.0, 145.0),
                         GroundDropLabel {
                             id: d.id,
@@ -4149,8 +4140,8 @@ fn sync_ground_drops(
         }
     }
 
-    for (lbl, mut color) in &mut label_q {
-        color.0 = drop_label_color(loot.hovered_drop == Some(lbl.id), lbl.is_money, lbl.quality);
+    for (lbl, mut label) in &mut label_q {
+        recolor(&mut label, drop_label_color(loot.hovered_drop == Some(lbl.id), lbl.is_money, lbl.quality));
     }
 }
 
@@ -4161,7 +4152,7 @@ fn sync_player_hp_bar(
     player_q: Query<&Player>,
     mut bg_q: Query<&mut Transform, (With<PlayerHpBg>, Without<PlayerHpFill>, Without<PlayerNameTag>)>,
     mut fill_q: Query<(&PlayerHpFill, &mut Sprite, &mut Transform, &mut Visibility), (Without<PlayerHpBg>, Without<PlayerNameTag>)>,
-    mut name_q: Query<(&mut Transform, &mut TextColor), (With<PlayerNameTag>, Without<PlayerHpBg>, Without<PlayerHpFill>)>,
+    mut name_q: Query<(&mut Transform, &mut WorldText), (With<PlayerNameTag>, Without<PlayerHpBg>, Without<PlayerHpFill>)>,
 ) {
     if !f.in_game {
         return;
@@ -4187,7 +4178,7 @@ fn sync_player_hp_bar(
     let name_color = hud_ui::camp_name_color(stats.cur_camp);
     for (mut tf, mut tc) in &mut name_q {
         tf.translation.y = name_y;
-        tc.0 = name_color;
+        recolor(&mut tc, name_color);
     }
     let ratio = (stats.hp as f32 / stats.hp_max.max(1) as f32).clamp(0.0, 1.0);
     let color = if ratio > 0.5 {
@@ -4246,10 +4237,10 @@ fn animate_npcs(
 fn animate_floating_text(
     mut commands: Commands,
     time: Res<Time>,
-    mut q: Query<(Entity, &mut FloatingText, &mut Transform, &mut TextColor)>,
+    mut q: Query<(Entity, &mut FloatingText, &mut Transform, &mut WorldText)>,
 ) {
     let dt = time.delta_secs();
-    for (e, mut ft, mut tf, mut color) in &mut q {
+    for (e, mut ft, mut tf, mut label) in &mut q {
         ft.ttl -= dt;
         if ft.ttl <= 0.0 {
             commands.entity(e).despawn();
@@ -4257,7 +4248,7 @@ fn animate_floating_text(
             tf.translation.y += 50.0 * dt;
             let u = (ft.ttl / ft.max_ttl).clamp(0.0, 1.0);
             let a = (u * 2.2).min(1.0);
-            color.0 = color.0.with_alpha(a);
+            label.color = label.color.with_alpha(a);
         }
     }
 }
@@ -4287,6 +4278,8 @@ fn return_to_login(world: &mut World) {
         Without<bevy::window::Monitor>,
         Without<Camera>,
         Without<bevy::ecs::observer::Observer>,
+        // Bevy keeps each resource on an entity of its own.
+        Without<bevy::ecs::resource::IsResource>,
     )>();
     let doomed: Vec<Entity> = roots.iter(world).filter(|e| !keep.contains(e)).collect();
     for e in doomed {
@@ -4316,7 +4309,7 @@ fn return_to_login(world: &mut World) {
     world.insert_resource(quest_ui::QuestJournalState::default());
     world.insert_resource(jx_features::WorldMapState::default());
     world.insert_resource(jx_features::ShopState::default());
-    world.insert_resource(jx_features::ChatState::default());
+    world.insert_resource(chat_ui::ChatState::default());
     world.insert_resource(p0_ui::P0State::default());
     world.insert_resource(ui_manager::UiPointerState::default());
     world.insert_resource(world::MapView::default());
@@ -4393,7 +4386,6 @@ fn shot(
 fn sync_remote_players(
     mut commands: Commands,
     f: Res<Form>,
-    font: Res<CjkFont>,
     mut remote: ResMut<RemotePlayers>,
     mut marks: Query<&mut RemotePlayerMark>,
 ) {
@@ -4473,13 +4465,7 @@ fn sync_remote_players(
                     ));
                 }
                 parent.spawn((
-                    Text2d::new(format!("{} (Lv.{})", rp.name, rp.level)),
-                    TextFont {
-                        font: font.0.clone().into(),
-                        font_size: FontSize::Px(13.0),
-                        ..default()
-                    },
-                    TextColor(hud_ui::camp_name_color(rp.camp)),
+                    WorldText::new(format!("{} (Lv.{})", rp.name, rp.level), 12, hud_ui::camp_name_color(rp.camp)),
                     bevy::sprite::Anchor::BOTTOM_CENTER,
                     Transform::from_xyz(0.0, 76.0, 150.0),
                     RemotePlayerName(rp.id),
@@ -4506,11 +4492,11 @@ fn sync_remote_players(
 
 fn sync_remote_player_name_colors(
     remote: Res<RemotePlayers>,
-    mut labels: Query<(&RemotePlayerName, &mut TextColor)>,
+    mut labels: Query<(&RemotePlayerName, &mut WorldText)>,
 ) {
-    for (name, mut color) in &mut labels {
+    for (name, mut label) in &mut labels {
         let camp = remote.camps.get(&name.0).copied().unwrap_or(0);
-        color.0 = hud_ui::camp_name_color(camp);
+        recolor(&mut label, hud_ui::camp_name_color(camp));
     }
 }
 
@@ -4660,5 +4646,35 @@ fn animate_remote_players(
         let fpd = (spr.frames.len() / dirs).max(1);
         let frame_idx = (dir % dirs) * fpd + (((frac * f32::from(fpd as u16)) as usize) % fpd);
         apply_spr_frame(&spr, path, frame_idx, z, &mut cache, &mut images, &mut sp, &mut tf, &mut vis);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_the_game_removes_the_scene_but_no_resource() {
+        #[derive(Resource)]
+        struct MadeInGame;
+
+        let mut world = World::new();
+        let (tx, _cmds) = std::sync::mpsc::channel();
+        let (_replies, rx) = std::sync::mpsc::channel();
+        world.insert_resource(Net { tx, rx: Mutex::new(rx) });
+        world.insert_resource(Form { in_game: true, ..Default::default() });
+        world.insert_resource(audio::Audio::silent());
+        world.init_resource::<esc_menu::EscMenuState>();
+        world.resource_mut::<esc_menu::EscMenuState>().exit_requested = true;
+        let before = world.spawn_empty().id();
+        world.insert_resource(PreGameEntities([before].into_iter().collect()));
+        let scene = world.spawn_empty().id();
+        world.insert_resource(MadeInGame);
+
+        return_to_login(&mut world);
+        assert!(world.get_entity(before).is_ok());
+        assert!(world.get_entity(scene).is_err());
+        assert!(world.contains_resource::<MadeInGame>());
+        assert!(!world.resource::<Form>().in_game);
     }
 }

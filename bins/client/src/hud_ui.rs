@@ -1385,13 +1385,6 @@ pub enum SkillPanelField {
 #[derive(Component)]
 pub struct SkillPanelText(pub SkillPanelField);
 
-pub(crate) fn txt_nowrap() -> TextLayout {
-    TextLayout {
-        linebreak: LineBreak::NoWrap,
-        ..default()
-    }
-}
-
 pub(crate) fn load_icon(
     files: &Files,
     images: &mut Assets<Image>,
@@ -1636,18 +1629,8 @@ fn spawn_ini_btn(
     }
 }
 
-fn bold_text_font(font: &Handle<Font>, font_size: f32) -> TextFont {
-    TextFont {
-        font: font.clone().into(),
-        font_size: FontSize::Px(font_size),
-        weight: FontWeight::BOLD,
-        ..default()
-    }
-}
-
 fn spawn_bar_row(
     parent: &mut ChildSpawnerCommands,
-    font: &Handle<Font>,
     kind: BarKind,
     text_kind: HudTextKind,
     fill_color: Color,
@@ -1684,16 +1667,13 @@ fn spawn_bar_row(
                 BarFill { kind, image_px: None },
             ));
             track.spawn((
-                Text::new(initial_text),
-                txt_nowrap(),
-                bold_text_font(font, font_size),
-                TextColor(Color::WHITE),
+                BitmapText::label(initial_text, font_size, Color::WHITE),
                 HudTextTag(text_kind),
             ));
         });
 }
 
-fn spawn_close_btn(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, panel: PanelKind, action: HudBtnAction) {
+fn spawn_close_btn(parent: &mut ChildSpawnerCommands, panel: PanelKind, action: HudBtnAction) {
     parent
         .spawn((
             Node {
@@ -1711,10 +1691,7 @@ fn spawn_close_btn(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, panel
         ))
         .with_children(|b| {
             b.spawn((
-                Text::new("×"),
-                txt_nowrap(),
-                TextFont { font: font.clone().into(), font_size: FontSize::Px(18.0), ..default() },
-                TextColor(TEXT_MAIN),
+                BitmapText::label("×", 18.0, TEXT_MAIN),
             ));
         });
 }
@@ -1723,7 +1700,6 @@ pub fn spawn_in_game_ui(
     commands: &mut Commands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: Handle<Font>,
     role_name: &str,
     open_panels: bool,
     ui_state: &mut InGameUiState,
@@ -1821,10 +1797,7 @@ pub fn spawn_in_game_ui(
                                 BuffSlotIcon(idx),
                             ));
                             slot.spawn((
-                                Text::new(""),
-                                txt_nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(10.0), ..default() },
-                                TextColor(Color::srgb_u8(255, 224, 102)),
+                                BitmapText::label("", 10.0, Color::srgb_u8(255, 224, 102)),
                                 BuffSlotTimer(idx),
                             ));
                         });
@@ -1866,13 +1839,10 @@ pub fn spawn_in_game_ui(
             ))
             .with_children(|tp| {
                 tp.spawn((
-                    Text::new(""),
-                    txt_nowrap(),
-                    TextFont { font: font.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                    TextColor(TEXT_MAIN),
+                    BitmapText::label("", 13.0, TEXT_MAIN),
                     HudTextTag(HudTextKind::TargetTitle),
                 ));
-                spawn_bar_row(tp, &font, BarKind::TargetLife, HudTextKind::TargetHp, BAR_HP, 15.0, 11.0, "");
+                spawn_bar_row(tp, BarKind::TargetLife, HudTextKind::TargetHp, BAR_HP, 15.0, 11.0, "");
             });
         });
 
@@ -1977,16 +1947,16 @@ pub fn spawn_in_game_ui(
         });
 
     // 5. Status Window (F3)
-    spawn_status_panel(commands, files, images, &font, role_name, open_panels);
+    spawn_status_panel(commands, files, images, role_name, open_panels);
 
     // 6. Skills Window (F5)
-    spawn_skills_panel(commands, files, images, &font, open_panels);
+    spawn_skills_panel(commands, files, images, open_panels);
 
     // 7. Floating Skill Picker Popup (above Left/Right hotbar slots)
-    spawn_skill_picker_panel(commands, &font);
+    spawn_skill_picker_panel(commands);
 }
 
-fn spawn_skill_picker_panel(commands: &mut Commands, font: &Handle<Font>) {
+fn spawn_skill_picker_panel(commands: &mut Commands) {
     commands
         .spawn((
             Node {
@@ -2018,10 +1988,7 @@ fn spawn_skill_picker_panel(commands: &mut Commands, font: &Handle<Font>) {
             ))
             .with_children(|panel| {
                 panel.spawn((
-                    Text::new("Chọn chiêu · Di chuột + F2–F8 để gán phím"),
-                    txt_nowrap(),
-                    TextFont { font: font.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                    TextColor(TEXT_GOLD),
+                    BitmapText::label("Chọn chiêu · Di chuột + F2–F8 để gán phím", 12.0, TEXT_GOLD),
                     SkillPickerTitle,
                 ));
                 panel
@@ -2064,10 +2031,7 @@ fn spawn_skill_picker_panel(commands: &mut Commands, font: &Handle<Font>) {
                                     SkillPickerIcon(i),
                                 ));
                                 tile.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(10.5), ..default() },
-                                    TextColor(TEXT_JADE),
+                                    BitmapText::label("", 10.5, TEXT_JADE),
                                     Node {
                                         position_type: PositionType::Absolute,
                                         right: Val::Px(2.0),
@@ -2087,18 +2051,16 @@ fn spawn_status_panel(
     commands: &mut Commands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: &Handle<Font>,
     role_name: &str,
     open: bool,
 ) {
-    crate::status_ui::spawn_status_window(commands, files, images, font, role_name, open);
+    crate::status_ui::spawn_status_window(commands, files, images, role_name, open);
 }
 
 fn spawn_skills_panel(
     commands: &mut Commands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: &Handle<Font>,
     open: bool,
 ) {
     let top_scroll = crate::ui::load_spr_crop(files, images, r"\Spr\Ui3\状态与装备\装备和属性-男.spr", 0, 0, 0, 428, 22);
@@ -2154,19 +2116,13 @@ fn spawn_skills_panel(
                 ))
                 .with_children(|hdr| {
                     hdr.spawn((
-                        Text::new("Võ công [F5]"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(13.5), ..default() },
-                        TextColor(TEXT_GOLD),
+                        BitmapText::label("Võ công [F5]", 13.5, TEXT_GOLD),
                     ));
                     hdr.spawn((
-                        Text::new("Điểm: 0"),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                        TextColor(Color::srgb_u8(218, 255, 165)),
+                        BitmapText::label("Điểm: 0", 11.5, Color::srgb_u8(218, 255, 165)),
                         SkillPanelText(SkillPanelField::Points),
                     ));
-                    spawn_close_btn(hdr, font, PanelKind::Skills, HudBtnAction::CloseSkills);
+                    spawn_close_btn(hdr, PanelKind::Skills, HudBtnAction::CloseSkills);
                 });
 
             // Authentic VLTK 1 5x5 Skill Icon Grid (UiSkillsFightSub.ini: 36x36 icons + green level under)
@@ -2229,10 +2185,7 @@ fn spawn_skills_panel(
                                 ));
                                 // Top-left L / R / L+R active slot indicator
                                 ic.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(9.0), ..default() },
-                                    TextColor(TEXT_GOLD),
+                                    BitmapText::label("", 9.0, TEXT_GOLD),
                                     Node {
                                         position_type: PositionType::Absolute,
                                         left: Val::Px(2.0),
@@ -2243,10 +2196,7 @@ fn spawn_skills_panel(
                                 ));
                                 // Bottom-right hotkey (F2-F8) or '+' upgrade indicator
                                 ic.spawn((
-                                    Text::new(""),
-                                    txt_nowrap(),
-                                    TextFont { font: font.clone().into(), font_size: FontSize::Px(9.5), ..default() },
-                                    TextColor(TEXT_JADE),
+                                    BitmapText::label("", 9.5, TEXT_JADE),
                                     Node {
                                         position_type: PositionType::Absolute,
                                         right: Val::Px(2.0),
@@ -2258,10 +2208,7 @@ fn spawn_skills_panel(
                             });
                             // Green skill level number directly beneath icon (UiSkillsFightSub.ini: Color=218,255,165)
                             cell.spawn((
-                                Text::new(""),
-                                txt_nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                                TextColor(Color::srgb_u8(218, 255, 165)),
+                                BitmapText::label("", 11.0, Color::srgb_u8(218, 255, 165)),
                                 SkillRowText(i, SkillRowField::Title),
                             ));
                         });
@@ -2282,9 +2229,7 @@ fn spawn_skills_panel(
                 ))
                 .with_children(|ft| {
                     ft.spawn((
-                        Text::new("Trái/Phải: Đặt L/R · Di chuột: Xem & F2–F8"),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(10.5), ..default() },
-                        TextColor(TEXT_JADE),
+                        BitmapText::label("Trái/Phải: Đặt L/R · Di chuột: Xem & F2–F8", 10.5, TEXT_JADE).wrapped(220.0),
                         SkillPanelText(SkillPanelField::FooterTip),
                     ));
                 });
@@ -2429,7 +2374,7 @@ pub fn update_ui_input(
     minimap: Res<crate::minimap::MinimapState>,
     mut p0: ResMut<crate::p0_ui::P0State>,
     mut inv: ResMut<crate::inv_ui::InventoryState>,
-    mut chat: ResMut<crate::jx_features::ChatState>,
+    mut chat: ResMut<crate::chat_ui::ChatState>,
     mut stats: ResMut<PlayerStats>,
     dialog: Res<DialogState>,
     mut ui_state: ResMut<InGameUiState>,
@@ -2758,7 +2703,6 @@ pub fn sync_top_and_bars(
         (&BarFill, &mut Node),
         (Without<TargetPanel>, Without<StatusPanel>, Without<SkillsPanel>, Without<HudTextTag>),
     >,
-    mut texts: Query<(&HudTextTag, &mut Text)>,
     mut labels: Query<(&HudTextTag, &mut BitmapText)>,
     mut panels: Query<
         (&mut Node, Option<&TargetPanel>, Option<&StatusPanel>, Option<&SkillsPanel>),
@@ -2800,15 +2744,6 @@ pub fn sync_top_and_bars(
         }
     }
 
-    for (tag, mut t) in &mut texts {
-        let Some(tg) = &ui_state.target else { continue };
-        match tag.0 {
-            HudTextKind::TargetTitle => t.0 = format!("{}  Lv.{}", tg.name, tg.level),
-            HudTextKind::TargetHp => t.0 = format!("{}/{}", tg.hp.max(0), tg.hp_max),
-            _ => {}
-        }
-    }
-
     for (tag, mut t) in &mut labels {
         let hotkey = |skill: Option<u16>| skill.and_then(|id| stats.hotkey_label(id)).unwrap_or("").to_string();
         let want = match tag.0 {
@@ -2823,7 +2758,14 @@ pub fn sync_top_and_bars(
                 let idx = (slot.saturating_sub(1) as usize).min(QUICK_SLOTS - 1);
                 quick_count_text(stats.quick_potions[idx].is_some(), stats.potions[idx])
             }
-            HudTextKind::TargetTitle | HudTextKind::TargetHp => continue,
+            HudTextKind::TargetTitle => match &ui_state.target {
+                Some(tg) => format!("{}  Lv.{}", tg.name, tg.level),
+                None => continue,
+            },
+            HudTextKind::TargetHp => match &ui_state.target {
+                Some(tg) => format!("{}/{}", tg.hp.max(0), tg.hp_max),
+                None => continue,
+            },
         };
         // Writing the same text again would redraw the label every frame.
         if t.text != want {
@@ -2889,7 +2831,7 @@ pub fn sync_buff_hud(
     mut icon_cache: Local<HashMap<String, Handle<Image>>>,
     mut roots: Query<(&BuffSlotRoot, &mut Node)>,
     mut icons: Query<(&BuffSlotIcon, &mut ImageNode, &mut Visibility)>,
-    mut timers: Query<(&BuffSlotTimer, &mut Text)>,
+    mut timers: Query<(&BuffSlotTimer, &mut BitmapText)>,
 ) {
     if !f.in_game {
         for (_, mut node) in &mut roots {
@@ -2937,11 +2879,11 @@ pub fn sync_buff_hud(
     for (timer, mut txt) in &mut timers {
         if let Some(st) = stats.skill_states.get(timer.0) {
             let formatted = format_buff_timer(st.remaining_secs);
-            if txt.0 != formatted {
-                txt.0 = formatted;
+            if txt.text != formatted {
+                txt.text = formatted;
             }
-        } else if !txt.0.is_empty() {
-            txt.0.clear();
+        } else if !txt.text.is_empty() {
+            txt.text.clear();
         }
     }
 }
@@ -2955,10 +2897,10 @@ pub fn sync_skill_picker(
     mut images: ResMut<Assets<Image>>,
     mut icon_cache: Local<HashMap<String, Handle<Image>>>,
     mut panel_q: Query<&mut Node, With<SkillPickerPanel>>,
-    mut title_q: Query<&mut Text, (With<SkillPickerTitle>, Without<SkillPickerHotkey>)>,
+    mut title_q: Query<&mut BitmapText, (With<SkillPickerTitle>, Without<SkillPickerHotkey>)>,
     mut tiles_q: Query<(&SkillPickerTile, &mut Node), Without<SkillPickerPanel>>,
     mut icons_q: Query<(&SkillPickerIcon, &mut ImageNode)>,
-    mut hotkeys_q: Query<(&SkillPickerHotkey, &mut Text), Without<SkillPickerTitle>>,
+    mut hotkeys_q: Query<(&SkillPickerHotkey, &mut BitmapText), Without<SkillPickerTitle>>,
 ) {
     if !f.in_game {
         return;
@@ -2981,7 +2923,7 @@ pub fn sync_skill_picker(
         SkillSlotSide::Right => "Ô Phải (R)",
     };
     for mut t in &mut title_q {
-        t.0 = format!("Đặt chiêu {side_txt} · Di chuột + F2–F8 để gán phím");
+        t.text = format!("Đặt chiêu {side_txt} · Di chuột + F2–F8 để gán phím");
     }
     let usable = stats.usable_skills_for_side(Some(side), &catalog);
     for (tile, mut node) in &mut tiles_q {
@@ -3001,7 +2943,7 @@ pub fn sync_skill_picker(
         }
     }
     for (hk, mut t) in &mut hotkeys_q {
-        t.0 = usable
+        t.text = usable
             .get(hk.0)
             .and_then(|e| stats.hotkey_label(e.id))
             .unwrap_or("")
@@ -3013,7 +2955,7 @@ pub fn sync_status_panel(
     f: Res<Form>,
     stats: Res<PlayerStats>,
     ui_state: Res<InGameUiState>,
-    mut texts: Query<(&StatusTextTag, &mut Text)>,
+    mut texts: Query<(&StatusTextTag, &mut BitmapText)>,
     mut portraits: Query<(&StatusPortrait, &mut ImageNode)>,
 ) {
     if !f.in_game || !ui_state.status_open {
@@ -3027,33 +2969,33 @@ pub fn sync_status_panel(
     }
     for (tag, mut t) in &mut texts {
         match tag.0 {
-            StatusField::Name => t.0 = f.role.clone(),
-            StatusField::Title => t.0 = stats.title_name().to_string(),
-            StatusField::Lucky => t.0 = stats.lucky.to_string(),
-            StatusField::Repute => t.0 = "100".into(),
-            StatusField::Level => t.0 = stats.level.to_string(),
-            StatusField::Rank => t.0 = if stats.level >= 100 { "1".into() } else { "99".into() },
-            StatusField::Life => t.0 = format!("{}/{}", stats.hp, stats.hp_max),
-            StatusField::Mana => t.0 = format!("{}/{}", stats.mp, stats.mp_max),
-            StatusField::Stamina => t.0 = format!("{}/{}", stats.sp_smooth.round() as i32, stats.sp_max),
-            StatusField::Series => t.0 = stats.series_name().to_string(),
-            StatusField::Strength => t.0 = stats.strength.to_string(),
-            StatusField::Vitality => t.0 = stats.vitality.to_string(),
-            StatusField::Dexterity => t.0 = stats.dexterity.to_string(),
-            StatusField::Energy => t.0 = stats.energy.to_string(),
-            StatusField::Exp => t.0 = format!("{} / {}", stats.exp, stats.next_exp),
-            StatusField::LeftDmg => t.0 = format!("{} - {}", stats.dmg, stats.dmg_max.max(stats.dmg)),
-            StatusField::RightDmg => t.0 = format!("{} - {}", stats.dmg, stats.dmg_max.max(stats.dmg)),
-            StatusField::Accuracy => t.0 = stats.ar.to_string(),
-            StatusField::Defense => t.0 = stats.def.to_string(),
-            StatusField::RunSpeed => t.0 = stats.run_speed.to_string(),
-            StatusField::AtkSpeed => t.0 = format!("{}%", (100 + stats.attack_speed).max(1)),
-            StatusField::AttrPts => t.0 = stats.attr_pts.to_string(),
-            StatusField::RPhy => t.0 = format!("{}%", stats.rphy),
-            StatusField::RCold => t.0 = format!("{}%", stats.rcold),
-            StatusField::RLight => t.0 = format!("{}%", stats.rlight),
-            StatusField::RFire => t.0 = format!("{}%", stats.rfire),
-            StatusField::RPois => t.0 = format!("{}%", stats.rpois),
+            StatusField::Name => t.text = f.role.clone(),
+            StatusField::Title => t.text = stats.title_name().to_string(),
+            StatusField::Lucky => t.text = stats.lucky.to_string(),
+            StatusField::Repute => t.text = "100".into(),
+            StatusField::Level => t.text = stats.level.to_string(),
+            StatusField::Rank => t.text = if stats.level >= 100 { "1".into() } else { "99".into() },
+            StatusField::Life => t.text = format!("{}/{}", stats.hp, stats.hp_max),
+            StatusField::Mana => t.text = format!("{}/{}", stats.mp, stats.mp_max),
+            StatusField::Stamina => t.text = format!("{}/{}", stats.sp_smooth.round() as i32, stats.sp_max),
+            StatusField::Series => t.text = stats.series_name().to_string(),
+            StatusField::Strength => t.text = stats.strength.to_string(),
+            StatusField::Vitality => t.text = stats.vitality.to_string(),
+            StatusField::Dexterity => t.text = stats.dexterity.to_string(),
+            StatusField::Energy => t.text = stats.energy.to_string(),
+            StatusField::Exp => t.text = format!("{} / {}", stats.exp, stats.next_exp),
+            StatusField::LeftDmg => t.text = format!("{} - {}", stats.dmg, stats.dmg_max.max(stats.dmg)),
+            StatusField::RightDmg => t.text = format!("{} - {}", stats.dmg, stats.dmg_max.max(stats.dmg)),
+            StatusField::Accuracy => t.text = stats.ar.to_string(),
+            StatusField::Defense => t.text = stats.def.to_string(),
+            StatusField::RunSpeed => t.text = stats.run_speed.to_string(),
+            StatusField::AtkSpeed => t.text = format!("{}%", (100 + stats.attack_speed).max(1)),
+            StatusField::AttrPts => t.text = stats.attr_pts.to_string(),
+            StatusField::RPhy => t.text = format!("{}%", stats.rphy),
+            StatusField::RCold => t.text = format!("{}%", stats.rcold),
+            StatusField::RLight => t.text = format!("{}%", stats.rlight),
+            StatusField::RFire => t.text = format!("{}%", stats.rfire),
+            StatusField::RPois => t.text = format!("{}%", stats.rpois),
         }
     }
 }
@@ -3068,8 +3010,8 @@ pub fn sync_skills_panel(
     mut icon_cache: Local<HashMap<String, Handle<Image>>>,
     mut rows: Query<(&SkillRow, &mut Node)>,
     mut row_icons: Query<(&SkillRowIcon, &mut ImageNode), Without<SkillRow>>,
-    mut row_texts: Query<(&SkillRowText, &mut Text, &mut TextColor), Without<SkillRow>>,
-    mut panel_texts: Query<(&SkillPanelText, &mut Text), (Without<SkillRow>, Without<SkillRowText>)>,
+    mut row_texts: Query<(&SkillRowText, &mut BitmapText), Without<SkillRow>>,
+    mut panel_texts: Query<(&SkillPanelText, &mut BitmapText), (Without<SkillRow>, Without<SkillRowText>)>,
 ) {
     if !f.in_game || !ui_state.skills_open {
         return;
@@ -3102,7 +3044,7 @@ pub fn sync_skills_panel(
         };
     }
 
-    for (rt, mut t, mut color) in &mut row_texts {
+    for (rt, mut t) in &mut row_texts {
         let Some(entry) = visible.get(rt.0) else { continue };
         let is_basic = matches!(entry.id, 1 | 2 | 53);
         let is_left = stats.left_skill == entry.id;
@@ -3120,8 +3062,8 @@ pub fn sync_skills_panel(
         match rt.1 {
             SkillRowField::Title => {
                 // Authentic VLTK 1 green level number beneath the 36x36 skill icon
-                t.0 = format!("{}", entry.level);
-                color.0 = if is_selected {
+                t.text = format!("{}", entry.level);
+                t.color = if is_selected {
                     TEXT_GOLD
                 } else if entry.level > 0 {
                     Color::srgb_u8(218, 255, 165)
@@ -3131,24 +3073,24 @@ pub fn sync_skills_panel(
             }
             SkillRowField::Sub => {
                 // Top-left L / R active slot badge
-                t.0 = match (is_left, is_right) {
+                t.text = match (is_left, is_right) {
                     (true, true) => "L/R".into(),
                     (true, false) => "L".into(),
                     (false, true) => "R".into(),
                     (false, false) => String::new(),
                 };
-                color.0 = TEXT_GOLD;
+                t.color = TEXT_GOLD;
             }
             SkillRowField::BtnLabel => {
                 // Bottom-right '+' upgrade indicator or bound hotkey (F2..F8)
                 if can_up {
-                    t.0 = "+".into();
-                    color.0 = Color::srgb_u8(255, 224, 64);
+                    t.text = "+".into();
+                    t.color = Color::srgb_u8(255, 224, 64);
                 } else if !hk_badge.is_empty() {
-                    t.0 = stats.hotkey_label(entry.id).unwrap_or("").to_string();
-                    color.0 = TEXT_JADE;
+                    t.text = stats.hotkey_label(entry.id).unwrap_or("").to_string();
+                    t.color = TEXT_JADE;
                 } else {
-                    t.0.clear();
+                    t.text.clear();
                 }
             }
         }
@@ -3157,9 +3099,9 @@ pub fn sync_skills_panel(
     let has_faction = stats.skills.iter().any(|s| !matches!(s.id, 1 | 2 | 53 | 210));
     for (pt, mut t) in &mut panel_texts {
         match pt.0 {
-            SkillPanelField::Points => t.0 = format!("Điểm: {}", stats.skill_pts),
+            SkillPanelField::Points => t.text = format!("Điểm: {}", stats.skill_pts),
             SkillPanelField::FooterTip => {
-                t.0 = if !has_faction {
+                t.text = if !has_faction {
                     "Lv.10 tìm Sứ giả môn phái để nhập phái học võ công.".into()
                 } else {
                     "Trái/Phải: Đặt ô L/R · Di chuột: Xem & F2–F8".into()

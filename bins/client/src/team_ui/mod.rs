@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
+use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
 use crate::{Form, Net, RemotePlayers};
@@ -207,8 +208,7 @@ pub struct TeamInviteText;
 #[derive(Component, Clone, Copy)]
 pub struct TeamInviteBtn(bool);
 
-pub fn spawn_team_ui(commands: &mut Commands, font: Handle<Font>) {
-    let text_font = |size: f32| TextFont { font: font.clone().into(), font_size: FontSize::Px(size), ..default() };
+pub fn spawn_team_ui(commands: &mut Commands) {
 
     commands
         .spawn((
@@ -232,7 +232,7 @@ pub fn spawn_team_ui(commands: &mut Commands, font: Handle<Font>) {
                 TeamMenuItem,
             ))
             .with_children(|item| {
-                item.spawn((Text::new("Mời vào nhóm"), text_font(15.0), TextColor(TEXT_MAIN)));
+                item.spawn(BitmapText::label("Mời vào nhóm", 15.0, TEXT_MAIN));
             });
         });
 
@@ -260,7 +260,7 @@ pub fn spawn_team_ui(commands: &mut Commands, font: Handle<Font>) {
             TeamInviteRoot,
         ))
         .with_children(|root| {
-            root.spawn((Text::new(""), text_font(16.0), TextColor(TEXT_MAIN), TeamInviteText));
+            root.spawn((BitmapText::label("", 16.0, TEXT_MAIN), TeamInviteText));
             root.spawn(Node { column_gap: Val::Px(16.0), ..default() }).with_children(|row| {
                 for (accept, label) in [(true, "Đồng ý"), (false, "Từ chối")] {
                     row.spawn((
@@ -278,7 +278,7 @@ pub fn spawn_team_ui(commands: &mut Commands, font: Handle<Font>) {
                         TeamInviteBtn(accept),
                     ))
                     .with_children(|b| {
-                        b.spawn((Text::new(label), text_font(15.0), TextColor(TEXT_MAIN)));
+                        b.spawn(BitmapText::label(label, 15.0, TEXT_MAIN));
                     });
                 }
             });
@@ -356,7 +356,7 @@ pub fn sync_team_ui(
     mut menu_q: Query<&mut Node, (With<TeamMenuRoot>, Without<TeamInviteRoot>)>,
     mut item_q: Query<&mut BackgroundColor, (With<TeamMenuItem>, Without<TeamInviteBtn>)>,
     mut invite_q: Query<&mut Node, (With<TeamInviteRoot>, Without<TeamMenuRoot>)>,
-    mut text_q: Query<&mut Text, With<TeamInviteText>>,
+    mut text_q: Query<&mut BitmapText, With<TeamInviteText>>,
     mut btn_q: Query<(&TeamInviteBtn, &mut BackgroundColor), Without<TeamMenuItem>>,
 ) {
     for mut n in &mut menu_q {
@@ -378,8 +378,8 @@ pub fn sync_team_ui(
     if let Some((_, name)) = &team.invite {
         let want = format!("[{name}] mời bạn gia nhập đội ngũ.");
         for mut t in &mut text_q {
-            if t.0 != want {
-                t.0 = want.clone();
+            if t.text != want {
+                t.text = want.clone();
             }
         }
     }

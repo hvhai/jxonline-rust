@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use bevy::prelude::*;
 use libloading::{Library, Symbol};
 
+use crate::bitmap_font::BitmapText;
 use crate::dialog_ui::DialogState;
 use crate::files::Files;
 use crate::hud_ui::{
@@ -807,7 +808,7 @@ pub struct SkillTooltipPanel;
 #[derive(Component)]
 pub struct SkillTipLine(pub usize);
 
-pub fn spawn_skill_tooltip(commands: &mut Commands, font: Handle<Font>) {
+pub fn spawn_skill_tooltip(commands: &mut Commands) {
     commands
         .spawn((
             Node {
@@ -831,20 +832,9 @@ pub fn spawn_skill_tooltip(commands: &mut Commands, font: Handle<Font>) {
             SkillTooltipPanel,
         ))
         .with_children(|tip| {
-            let wrap = TextLayout {
-                linebreak: LineBreak::WordBoundary,
-                ..default()
-            };
             for i in 0..MAX_SKILL_TIP_LINES {
                 tip.spawn((
-                    Text::new(""),
-                    wrap,
-                    TextFont {
-                        font: font.clone().into(),
-                        font_size: FontSize::Px(12.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
+                    BitmapText::label("", 12.0, TEXT_MAIN),
                     Node {
                         display: Display::None,
                         ..default()
@@ -871,7 +861,7 @@ pub fn sync_skill_tooltip(
     mut rows: Query<(&SkillRow, &ComputedNode, &UiGlobalTransform, &mut BorderColor), Without<SkillTooltipPanel>>,
     mut tip_panel_q: Query<&mut Node, With<SkillTooltipPanel>>,
     mut lines_q: Query<
-        (&SkillTipLine, &mut Node, &mut Text, &mut TextFont, &mut TextColor),
+        (&SkillTipLine, &mut Node, &mut BitmapText),
         (Without<SkillTooltipPanel>, Without<SkillRow>),
     >,
 ) {
@@ -952,12 +942,10 @@ pub fn sync_skill_tooltip(
         Some(stats.horse),
     );
 
-    for (line_tag, mut node, mut text, mut font, mut color) in &mut lines_q {
+    for (line_tag, mut node, mut text) in &mut lines_q {
         if let Some((txt, tone)) = lines.get(line_tag.0) {
             node.display = Display::Flex;
-            text.0 = txt.clone();
-            font.font_size = FontSize::Px(tone.font_size());
-            color.0 = tone.color();
+            *text = BitmapText::label(txt.clone(), tone.font_size(), tone.color()).wrapped(304.0);
         } else {
             node.display = Display::None;
         }

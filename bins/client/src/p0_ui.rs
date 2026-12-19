@@ -13,6 +13,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use jx_spr::Spr;
 
+use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::files::Files;
 use crate::hud_ui::{load_icon, HudActions, PlayerStats, SkillCatalog};
@@ -21,7 +22,7 @@ use crate::inv_ui::{
     grid_used_cells, hoang_kim_border_glow, item_grid_pos, ClientItem,
     HeldItem, HeldOrigin, InventoryState, BAG_GRID_H, BAG_GRID_W,
 };
-use crate::jx_features::ChatState;
+use crate::chat_ui::ChatState;
 use crate::ui_manager::{UiLayer, UiLayoutMetrics, UiPointerState, UiSurface, UiSurfaceKind};
 
 const PANEL_BG: Color = Color::srgba(0.08, 0.06, 0.04, 0.94);
@@ -421,7 +422,6 @@ pub enum P0Btn {
 
 fn spawn_btn(
     parent: &mut ChildSpawnerCommands,
-    font: &Handle<Font>,
     label: impl Into<String>,
     action: P0Btn,
     bg: Color,
@@ -444,20 +444,13 @@ fn spawn_btn(
         ))
         .with_children(|b| {
             b.spawn((
-                Text::new(label),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(font_px),
-                    ..default()
-                },
-                TextColor(text_color),
+                BitmapText::label(label, font_px, text_color),
             ));
         });
 }
 
 pub fn rebuild_p0_bar(
     mut commands: Commands,
-    font: Res<crate::CjkFont>,
     mut p0: ResMut<P0State>,
     in_game: Query<(), With<crate::Player>>,
     existing: Query<Entity, With<P0BarRoot>>,
@@ -506,15 +499,15 @@ pub fn rebuild_p0_bar(
             UiSurface::new(UiSurfaceKind::AutoBar, UiLayer::HUD_QUICKBAR),
         ))
         .with_children(|row| {
-            spawn_btn(row, &font.0, auto_lbl, P0Btn::ToggleAuto, auto_bg, TEXT_MAIN, 11.5);
-            spawn_btn(row, &font.0, "Cài đặt", P0Btn::OpenAutoSettings, cfg_bg, TEXT_GOLD, 11.5);
+            spawn_btn(row, auto_lbl, P0Btn::ToggleAuto, auto_bg, TEXT_MAIN, 11.5);
+            spawn_btn(row, "Cài đặt", P0Btn::OpenAutoSettings, cfg_bg, TEXT_GOLD, 11.5);
         });
 }
 
 const BOX_CELL_PX: f32 = 25.0;
 const BOX_GAP_PX: f32 = 2.0;
 const BOX_PAD_PX: f32 = 3.0;
-const BOX_TABS: u8 = 3;
+pub const BOX_TABS: u8 = 3;
 const BOX_GRID_W_PX: f32 =
     BAG_GRID_W as f32 * BOX_CELL_PX + (BAG_GRID_W - 1) as f32 * BOX_GAP_PX + BOX_PAD_PX * 2.0 + 2.0;
 const BOX_GRID_H_PX: f32 =
@@ -523,7 +516,6 @@ const BOX_GRID_H_PX: f32 =
 #[allow(clippy::too_many_arguments)]
 fn spawn_storebox_grid(
     parent: &mut ChildSpawnerCommands,
-    font: &Handle<Font>,
     files: &Files,
     images: &mut Assets<Image>,
     icon_cache: &mut HashMap<String, Handle<Image>>,
@@ -631,16 +623,12 @@ fn spawn_storebox_grid(
                     } else {
                         let short: String = it.name.chars().take(4).collect();
                         tile.spawn((
-                            Text::new(short),
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(9.0), ..default() },
-                            TextColor(item_quality_color(it.quality)),
+                            BitmapText::label(short, 9.0, item_quality_color(it.quality)),
                         ));
                     }
                     if it.genre == 1 || it.genre == 5 || it.count > 1 {
                         tile.spawn((
-                            Text::new(format!("x{}", it.count)),
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(9.0), ..default() },
-                            TextColor(Color::WHITE),
+                            BitmapText::label(format!("x{}", it.count), 9.0, Color::WHITE),
                             Node {
                                 position_type: PositionType::Absolute,
                                 right: Val::Px(1.0),
@@ -657,7 +645,6 @@ fn spawn_storebox_grid(
 #[allow(clippy::too_many_arguments)]
 pub fn rebuild_p0_panels(
     mut commands: Commands,
-    font: Res<crate::CjkFont>,
     files: Res<Files>,
     mut images: ResMut<Assets<Image>>,
     mut icon_cache: Local<HashMap<String, Handle<Image>>>,
@@ -722,11 +709,9 @@ pub fn rebuild_p0_panels(
                 ))
                 .with_children(|h| {
                     h.spawn((
-                        Text::new("Cấu Hình Auto Luyện Công [Z]"),
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(TEXT_GOLD),
+                        BitmapText::label("Cấu Hình Auto Luyện Công [Z]", 14.0, TEXT_GOLD),
                     ));
-                    spawn_btn(h, &font.0, "X", P0Btn::CloseModals, BTN_DANGER, TEXT_MAIN, 12.0);
+                    spawn_btn(h, "X", P0Btn::CloseModals, BTN_DANGER, TEXT_MAIN, 12.0);
                 });
 
                 let row_item = |parent: &mut ChildSpawnerCommands, label: &str, btn_lbl: String, act: P0Btn, active: bool| {
@@ -738,11 +723,9 @@ pub fn rebuild_p0_panels(
                         })
                         .with_children(|r| {
                             r.spawn((
-                                Text::new(label),
-                                TextFont { font: font.0.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                                TextColor(TEXT_MAIN),
+                                BitmapText::label(label, 12.5, TEXT_MAIN),
                             ));
-                            spawn_btn(r, &font.0, btn_lbl, act, if active { BTN_ACTIVE } else { BTN_BG }, TEXT_MAIN, 12.0);
+                            spawn_btn(r, btn_lbl, act, if active { BTN_ACTIVE } else { BTN_BG }, TEXT_MAIN, 12.0);
                         });
                 };
 
@@ -756,9 +739,7 @@ pub fn rebuild_p0_panels(
                 row_item(col, "Tự Thổ Địa Phù khi HP<18%:", if a.auto_portal { "Bật".into() } else { "Tắt".into() }, P0Btn::AutoTogglePortal, a.auto_portal);
 
                 col.spawn((
-                    Text::new("Mẹo: Gán chiêu đánh vào ô Phải (chuột phải) hoặc F2–F8, bật [Z] ngoài thành để Auto tự đánh, tự buff, tự bơm thuốc & bỏ qua quái kẹt."),
-                    TextFont { font: font.0.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                    TextColor(TEXT_MUTED),
+                    BitmapText::label("Mẹo: Gán chiêu đánh vào ô Phải (chuột phải) hoặc F2–F8, bật [Z] ngoài thành để Auto tự đánh, tự buff, tự bơm thuốc & bỏ qua quái kẹt.", 11.0, TEXT_MUTED).wrapped(340.0),
                 ));
             });
     }
@@ -808,11 +789,9 @@ pub fn rebuild_p0_panels(
                 ))
                 .with_children(|h| {
                     h.spawn((
-                        Text::new(format!("Rương T{} ({box_used}/{total_box_cells} ô)", active_tab + 1)),
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_GOLD),
+                        BitmapText::label(format!("Rương T{} ({box_used}/{total_box_cells} ô)", active_tab + 1), 12.5, TEXT_GOLD),
                     ));
-                    spawn_btn(h, &font.0, "Đóng", P0Btn::CloseModals, BTN_DANGER, TEXT_MAIN, 11.0);
+                    spawn_btn(h, "Đóng", P0Btn::CloseModals, BTN_DANGER, TEXT_MAIN, 11.0);
                 });
 
                 // 3 StoreBox tabs: Rương 1 / Rương 2 / Rương 3
@@ -827,7 +806,6 @@ pub fn rebuild_p0_panels(
                         let is_sel = t_idx == active_tab;
                         spawn_btn(
                             trow,
-                            &font.0,
                             t_lbl,
                             P0Btn::BoxTab(t_idx),
                             if is_sel { BTN_GOLD } else { BTN_BG },
@@ -839,9 +817,7 @@ pub fn rebuild_p0_panels(
 
                 // Cash row: display + single numeric input + Nạp / Rút
                 col.spawn((
-                    Text::new(format!("Bạc Rương: {} lượng", store_cash)),
-                    TextFont { font: font.0.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                    TextColor(TEXT_GOLD),
+                    BitmapText::label(format!("Bạc Rương: {} lượng", store_cash), 11.0, TEXT_GOLD),
                 ));
                 let input_display = if p0.cash_input.is_empty() {
                     if p0.cash_focused {
@@ -889,23 +865,16 @@ pub fn rebuild_p0_panels(
                     ))
                     .with_children(|inp| {
                         inp.spawn((
-                            Text::new(input_display),
-                            TextFont {
-                                font: font.0.clone().into(),
-                                font_size: FontSize::Px(11.0),
-                                ..default()
-                            },
-                            TextColor(input_text_col),
+                            BitmapText::label(input_display, 11.0, input_text_col),
                         ));
                     });
-                    spawn_btn(r, &font.0, "Nạp", P0Btn::BoxDeposit, BTN_ACTIVE, TEXT_MAIN, 11.0);
-                    spawn_btn(r, &font.0, "Rút", P0Btn::BoxWithdraw, BTN_GOLD, TEXT_MAIN, 11.0);
+                    spawn_btn(r, "Nạp", P0Btn::BoxDeposit, BTN_ACTIVE, TEXT_MAIN, 11.0);
+                    spawn_btn(r, "Rút", P0Btn::BoxWithdraw, BTN_GOLD, TEXT_MAIN, 11.0);
                 });
 
                 // Active tab 6×10 StoreBox grid
                 spawn_storebox_grid(
                     col,
-                    &font.0,
                     &files,
                     &mut images,
                     &mut icon_cache,
@@ -918,9 +887,7 @@ pub fn rebuild_p0_panels(
                     "Trái: Nhấc rồi bấm ô trống/ô Trang bị · Phải: Lấy nhanh".to_string()
                 });
                 col.spawn((
-                    Text::new(hint_txt),
-                    TextFont { font: font.0.clone().into(), font_size: FontSize::Px(10.0), ..default() },
-                    TextColor(if held.is_some() { Color::srgb(0.45, 0.96, 0.60) } else { TEXT_MUTED }),
+                    BitmapText::label(hint_txt, 10.0, if held.is_some() { Color::srgb(0.45, 0.96, 0.60) } else { TEXT_MUTED }).wrapped(200.0),
                 ));
             });
     }
@@ -962,24 +929,18 @@ pub fn rebuild_p0_panels(
                 ))
                 .with_children(|h| {
                     h.spawn((
-                        Text::new(format!("Nhiệm Vụ Dã Tẩu — Chuỗi liên hoàn: {}", dt.streak)),
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(TEXT_GOLD),
+                        BitmapText::label(format!("Nhiệm Vụ Dã Tẩu — Chuỗi liên hoàn: {}", dt.streak), 14.0, TEXT_GOLD),
                     ));
-                    spawn_btn(h, &font.0, "X", P0Btn::CloseModals, BTN_DANGER, TEXT_MAIN, 12.0);
+                    spawn_btn(h, "X", P0Btn::CloseModals, BTN_DANGER, TEXT_MAIN, 12.0);
                 });
 
                 col.spawn((
-                    Text::new(dt.quest_desc()),
-                    TextFont { font: font.0.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                    TextColor(TEXT_MAIN),
+                    BitmapText::label(dt.quest_desc(), 12.5, TEXT_MAIN).wrapped(400.0),
                 ));
 
                 if dt.reward_ready {
                     col.spawn((
-                        Text::new("★ Chúc mừng hoàn thành! Chọn 1 trong 5 phần thưởng Dã Tẩu:"),
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_GOLD),
+                        BitmapText::label("Chúc mừng hoàn thành! Chọn 1 trong 5 phần thưởng Dã Tẩu:", 12.5, TEXT_GOLD),
                     ));
                     let next_streak = dt.streak + 1;
                     let equip_lbl = if next_streak % 5 == 0 {
@@ -987,11 +948,11 @@ pub fn rebuild_p0_panels(
                     } else {
                         "3. Trang Bị Xanh / Hoàng Kim"
                     };
-                    spawn_btn(col, &font.0, "1. Kinh Nghiệm Lớn (Exp)", P0Btn::DaTauReward(0), BTN_ACTIVE, TEXT_MAIN, 12.0);
-                    spawn_btn(col, &font.0, "2. Ngân Lượng Dồi Dào (Money)", P0Btn::DaTauReward(1), BTN_GOLD, TEXT_MAIN, 12.0);
-                    spawn_btn(col, &font.0, equip_lbl, P0Btn::DaTauReward(2), BTN_BG, Color::srgb(0.45, 0.85, 1.0), 12.0);
-                    spawn_btn(col, &font.0, "4. +2 Tiềm Năng & +3 Thổ Địa Phù", P0Btn::DaTauReward(3), BTN_BG, Color::srgb(0.86, 0.62, 1.0), 12.0);
-                    spawn_btn(col, &font.0, "5. Ngẫu Nhiên May Mắn (Lucky)", P0Btn::DaTauReward(4), BTN_DANGER, TEXT_GOLD, 12.0);
+                    spawn_btn(col, "1. Kinh Nghiệm Lớn (Exp)", P0Btn::DaTauReward(0), BTN_ACTIVE, TEXT_MAIN, 12.0);
+                    spawn_btn(col, "2. Ngân Lượng Dồi Dào (Money)", P0Btn::DaTauReward(1), BTN_GOLD, TEXT_MAIN, 12.0);
+                    spawn_btn(col, equip_lbl, P0Btn::DaTauReward(2), BTN_BG, Color::srgb(0.45, 0.85, 1.0), 12.0);
+                    spawn_btn(col, "4. +2 Tiềm Năng & +3 Thổ Địa Phù", P0Btn::DaTauReward(3), BTN_BG, Color::srgb(0.86, 0.62, 1.0), 12.0);
+                    spawn_btn(col, "5. Ngẫu Nhiên May Mắn (Lucky)", P0Btn::DaTauReward(4), BTN_DANGER, TEXT_GOLD, 12.0);
                 } else {
                     col.spawn(Node {
                         flex_direction: FlexDirection::Row,
@@ -1000,20 +961,18 @@ pub fn rebuild_p0_panels(
                     })
                     .with_children(|r| {
                         if dt.kind == 0 {
-                            spawn_btn(r, &font.0, "Nhận Nhiệm Vụ Mới", P0Btn::DaTauAccept, BTN_ACTIVE, TEXT_MAIN, 12.5);
+                            spawn_btn(r, "Nhận Nhiệm Vụ Mới", P0Btn::DaTauAccept, BTN_ACTIVE, TEXT_MAIN, 12.5);
                         } else {
                             if can_complete {
-                                spawn_btn(r, &font.0, "Hoàn Thành & Nhận Thưởng!", P0Btn::DaTauComplete, BTN_GOLD, TEXT_MAIN, 12.5);
+                                spawn_btn(r, "Hoàn Thành & Nhận Thưởng!", P0Btn::DaTauComplete, BTN_GOLD, TEXT_MAIN, 12.5);
                             }
-                            spawn_btn(r, &font.0, "Hủy Nhiệm Vụ", P0Btn::DaTauCancel, BTN_DANGER, TEXT_MAIN, 12.0);
+                            spawn_btn(r, "Hủy Nhiệm Vụ", P0Btn::DaTauCancel, BTN_DANGER, TEXT_MAIN, 12.0);
                         }
                     });
                 }
 
                 col.spawn((
-                    Text::new("Mốc chuỗi 5, 10, 15... chắc chắn thưởng Trang bị Hoàng Kim khi chọn mục 3!"),
-                    TextFont { font: font.0.clone().into(), font_size: FontSize::Px(11.0), ..default() },
-                    TextColor(TEXT_MUTED),
+                    BitmapText::label("Mốc chuỗi 5, 10, 15... chắc chắn thưởng Trang bị Hoàng Kim khi chọn mục 3!", 11.0, TEXT_MUTED).wrapped(400.0),
                 ));
             });
     }
@@ -1068,17 +1027,13 @@ pub fn rebuild_p0_panels(
                     ))
                     .with_children(|h| {
                         h.spawn((
-                            Text::new(format!("Tách: {}", sp.name)),
-                            TextFont { font: font.0.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                            TextColor(TEXT_GOLD),
+                            BitmapText::label(format!("Tách: {}", sp.name), 13.0, TEXT_GOLD),
                         ));
-                        spawn_btn(h, &font.0, "X", P0Btn::SplitCancel, BTN_DANGER, TEXT_MAIN, 11.5);
+                        spawn_btn(h, "X", P0Btn::SplitCancel, BTN_DANGER, TEXT_MAIN, 11.5);
                     });
 
                     col.spawn((
-                        Text::new(format!("Hiện có: x{total} · Nhập số lượng tách (1..={}):", sp.max_qty)),
-                        TextFont { font: font.0.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                        TextColor(TEXT_MAIN),
+                        BitmapText::label(format!("Hiện có: x{total} · Nhập số lượng tách (1..={}):", sp.max_qty), 11.5, TEXT_MAIN),
                     ));
 
                     col.spawn(Node {
@@ -1088,7 +1043,7 @@ pub fn rebuild_p0_panels(
                         ..default()
                     })
                     .with_children(|row| {
-                        spawn_btn(row, &font.0, "-", P0Btn::SplitStep(-1), BTN_BG, TEXT_MAIN, 12.0);
+                        spawn_btn(row, "-", P0Btn::SplitStep(-1), BTN_BG, TEXT_MAIN, 12.0);
                         row.spawn((
                             Node {
                                 flex_grow: 1.0,
@@ -1105,13 +1060,11 @@ pub fn rebuild_p0_panels(
                         ))
                         .with_children(|inp| {
                             inp.spawn((
-                                Text::new(display_val),
-                                TextFont { font: font.0.clone().into(), font_size: FontSize::Px(13.0), ..default() },
-                                TextColor(TEXT_GOLD),
+                                BitmapText::label(display_val, 13.0, TEXT_GOLD),
                             ));
                         });
-                        spawn_btn(row, &font.0, "+", P0Btn::SplitStep(1), BTN_BG, TEXT_MAIN, 12.0);
-                        spawn_btn(row, &font.0, "1/2", P0Btn::SplitHalf, BTN_BG, TEXT_GOLD, 11.0);
+                        spawn_btn(row, "+", P0Btn::SplitStep(1), BTN_BG, TEXT_MAIN, 12.0);
+                        spawn_btn(row, "1/2", P0Btn::SplitHalf, BTN_BG, TEXT_GOLD, 11.0);
                     });
 
                     col.spawn(Node {
@@ -1121,8 +1074,8 @@ pub fn rebuild_p0_panels(
                         ..default()
                     })
                     .with_children(|row| {
-                        spawn_btn(row, &font.0, "Tách [Enter]", P0Btn::SplitConfirm, BTN_ACTIVE, TEXT_MAIN, 11.5);
-                        spawn_btn(row, &font.0, "Hủy [Esc]", P0Btn::SplitCancel, BTN_DANGER, TEXT_MAIN, 11.5);
+                        spawn_btn(row, "Tách [Enter]", P0Btn::SplitConfirm, BTN_ACTIVE, TEXT_MAIN, 11.5);
+                        spawn_btn(row, "Hủy [Esc]", P0Btn::SplitCancel, BTN_DANGER, TEXT_MAIN, 11.5);
                     });
                 });
             });
@@ -1159,8 +1112,9 @@ pub fn sync_storebox_grid_preview(
     }
     let tab = p0.box_active_tab.min(BOX_TABS - 1);
     let held_preview = inv.find_held_item(&p0.box_items).zip(p0.hovered_box_cell).map(|(it, cell)| {
-        let own = inv.held.filter(|h| h.origin == HeldOrigin::StoreBox).map(|h| h.uid);
-        DropPreview::new(it, &p0.box_items, tab, cell, own)
+        let in_bag = inv.held.is_some_and(|h| h.origin == HeldOrigin::Bag);
+        let from = in_bag.then_some((inv.bag.as_slice(), crate::inv_ui::BAG_TABS));
+        DropPreview::new(it, (&p0.box_items, BOX_TABS), tab, cell, from)
     });
     for (cell, mut bg, mut border) in &mut cells_q {
         let over = held_preview.and_then(|p| p.color_over(cell.0 as usize, cell.1 as usize, 1, 1));

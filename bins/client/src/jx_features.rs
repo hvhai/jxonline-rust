@@ -1,16 +1,16 @@
 //! Authentic Minh Phụng / Võ Lâm Truyền Kỳ gameplay & UI systems:
 //! 1. `UiWorldMap` — World map modal (`G` or minimap world-map icon) with click-to-warp across loaded maps.
 //! 2. `UiShop` — NPC Shop modal (`Sale()` in Lua or `B`) to buy potions & equipment with silver.
-//! 3. `UiMsgCentrePad` — Classic bottom-left chat box with channel tabs (`Tất cả`, `Mật`, `Tổ đội`, `Bang`, `Phái`, `Khác`) and `Enter` chat input.
-//! 4. Horse Riding visual aura & `H` / toolbar toggle (`horse` command).
-//! 5. `KMissle` flying skill projectiles & impact burst visual effects.
+//! 3. Horse Riding visual aura & `H` / toolbar toggle (`horse` command).
+//! 4. `KMissle` flying skill projectiles & impact burst visual effects.
 
 use std::collections::HashMap;
 
-use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 
+use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
+use crate::chat_ui::ChatState;
 use crate::dialog_ui::DialogState;
 use crate::files::Files;
 use crate::hud_ui::{
@@ -31,13 +31,6 @@ const TEXT_GOLD: Color = Color::srgb(0.98, 0.85, 0.48);
 const TEXT_MAIN: Color = Color::srgb(0.95, 0.92, 0.84);
 const TEXT_MUTED: Color = Color::srgb(0.70, 0.66, 0.58);
 const TEXT_JADE: Color = Color::srgb(0.45, 0.92, 0.65);
-
-fn nowrap() -> TextLayout {
-    TextLayout {
-        linebreak: LineBreak::NoWrap,
-        ..default()
-    }
-}
 
 // ============================================================================
 // 1. UiWorldMap — Physical-Coordinate Pure Rust World Map (`G` or Minimap btn)
@@ -280,7 +273,6 @@ pub fn spawn_world_map_ui(
     commands: &mut Commands,
     _files: &Files,
     _images: &mut Assets<Image>,
-    font: Handle<Font>,
     _wm: &mut WorldMapState,
 ) {
     let placed = resolve_world_map_layout(WORLD_MAP_NODES);
@@ -336,24 +328,10 @@ pub fn spawn_world_map_ui(
                     ))
                     .with_children(|hdr| {
                         hdr.spawn((
-                            Text::new("BẢN ĐỒ THẾ GIỚI — SƠN HÀ XÃ TẮC"),
-                            nowrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(15.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_GOLD),
+                            BitmapText::label("BẢN ĐỒ THẾ GIỚI — SƠN HÀ XÃ TẮC", 15.0, TEXT_GOLD),
                         ));
                         hdr.spawn((
-                            Text::new("Thành thị · Môn phái · Thôn trấn · Dã ngoại · [Xanh lá: Đang đứng]"),
-                            nowrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(11.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_MUTED),
+                            BitmapText::label("Thành thị · Môn phái · Thôn trấn · Dã ngoại · [Xanh lá: Đang đứng]", 11.0, TEXT_MUTED),
                         ));
                     });
 
@@ -389,14 +367,7 @@ pub fn spawn_world_map_ui(
                                     top: Val::Px(ry),
                                     ..default()
                                 },
-                                Text::new(label),
-                                nowrap(),
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(14.0),
-                                    ..default()
-                                },
-                                TextColor(Color::srgba(0.72, 0.62, 0.42, 0.22)),
+                                BitmapText::label(label, 14.0, Color::srgba(0.72, 0.62, 0.42, 0.22)),
                             ));
                         }
 
@@ -427,14 +398,7 @@ pub fn spawn_world_map_ui(
                             ))
                             .with_children(|btn| {
                                 btn.spawn((
-                                    Text::new(b.node.name),
-                                    nowrap(),
-                                    TextFont {
-                                        font: font.clone().into(),
-                                        font_size: FontSize::Px(11.0),
-                                        ..default()
-                                    },
-                                    TextColor(text_col),
+                                    BitmapText::label(b.node.name, 11.0, text_col),
                                     WorldMapBtnLabel {
                                         world_id: b.node.world_id,
                                     },
@@ -455,14 +419,7 @@ pub fn spawn_world_map_ui(
                     })
                     .with_children(|ftr| {
                         ftr.spawn((
-                            Text::new("Nhấp vào ô địa danh để dịch chuyển nhanh"),
-                            nowrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(12.5),
-                                ..default()
-                            },
-                            TextColor(TEXT_MUTED),
+                            BitmapText::label("Nhấp vào ô địa danh để dịch chuyển nhanh", 12.5, TEXT_MUTED),
                             WorldMapStatusText,
                         ));
 
@@ -481,14 +438,7 @@ pub fn spawn_world_map_ui(
                         ))
                         .with_children(|b| {
                             b.spawn((
-                                Text::new("Đóng [G / Esc]"),
-                                nowrap(),
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(12.0),
-                                    ..default()
-                                },
-                                TextColor(TEXT_GOLD),
+                                BitmapText::label("Đóng [G / Esc]", 12.0, TEXT_GOLD),
                             ));
                         });
                     });
@@ -530,13 +480,13 @@ pub struct WorldMapQueries<'w, 's> {
     labels_q: Query<
         'w,
         's,
-        (&'static WorldMapBtnLabel, &'static mut TextColor),
+        (&'static WorldMapBtnLabel, &'static mut BitmapText),
         Without<WorldMapStatusText>,
     >,
     status_q: Query<
         'w,
         's,
-        (&'static mut Text, &'static mut TextColor),
+        &'static mut BitmapText,
         (With<WorldMapStatusText>, Without<WorldMapBtnLabel>),
     >,
 }
@@ -641,20 +591,20 @@ pub fn update_world_map(
             .map(|n| n.kind)
             .unwrap_or(WorldMapKind::Field);
         let (_, _, text_col) = world_map_tile_colors(kind, is_cur, hot);
-        tc.0 = text_col;
+        tc.color = text_col;
     }
 
-    for (mut txt, mut tc) in &mut q.status_q {
+    for mut txt in &mut q.status_q {
         if let Some((wid, name, is_cur)) = hovered {
             let (label, col) = if is_cur {
                 (format!("{name} (ID {wid}) · Vị trí hiện tại"), TEXT_JADE)
             } else {
                 (format!("{name} (ID {wid}) · Nhấp để dịch chuyển"), TEXT_GOLD)
             };
-            if txt.0 != label {
-                txt.0 = label;
+            if txt.text != label {
+                txt.text = label;
             }
-            tc.0 = col;
+            txt.color = col;
         } else {
             let cur_name = WORLD_MAP_NODES
                 .iter()
@@ -664,10 +614,10 @@ pub fn update_world_map(
                 Some(n) => format!("Đang đứng tại: {n} · Nhấp vào ô địa danh để dịch chuyển"),
                 None => "Nhấp vào ô địa danh để dịch chuyển nhanh".to_string(),
             };
-            if txt.0 != label {
-                txt.0 = label;
+            if txt.text != label {
+                txt.text = label;
             }
-            tc.0 = TEXT_MUTED;
+            txt.color = TEXT_MUTED;
         }
     }
 }
@@ -1133,7 +1083,6 @@ pub struct ShopInputParams<'w> {
     catalog: Res<'w, ShopCatalog>,
     files: Res<'w, Files>,
     images: ResMut<'w, Assets<Image>>,
-    font: Res<'w, crate::CjkFont>,
 }
 
 fn bag_signature(bag: &[crate::inv_ui::ClientItem]) -> u64 {
@@ -1159,7 +1108,6 @@ fn spawn_shop_entry_row(
     page: &mut ChildSpawnerCommands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: &Handle<Font>,
     entry: &ShopEntryView,
     qty: u16,
 ) {
@@ -1214,25 +1162,11 @@ fn spawn_shop_entry_row(
             })
             .with_children(|col| {
                 col.spawn((
-                    Text::new(format!("{} ({}l)", entry.name, entry.price)),
-                    nowrap(),
-                    TextFont {
-                        font: font.clone().into(),
-                        font_size: FontSize::Px(12.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
+                    BitmapText::label(format!("{} ({}l)", entry.name, entry.price), 12.5, TEXT_MAIN),
                 ));
                 if !entry.subtitle.is_empty() {
                     col.spawn((
-                        Text::new(entry.subtitle.clone()),
-                        nowrap(),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(10.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_MUTED),
+                        BitmapText::label(entry.subtitle.clone(), 10.0, TEXT_MUTED),
                     ));
                 }
             });
@@ -1253,14 +1187,7 @@ fn spawn_shop_entry_row(
         ))
         .with_children(|b| {
             b.spawn((
-                Text::new(btn_label),
-                nowrap(),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(11.0),
-                    ..default()
-                },
-                TextColor(TEXT_GOLD),
+                BitmapText::label(btn_label, 11.0, TEXT_GOLD),
             ));
         });
     });
@@ -1270,7 +1197,6 @@ fn spawn_sell_entry_row(
     page: &mut ChildSpawnerCommands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: &Handle<Font>,
     it: &crate::inv_ui::ClientItem,
 ) {
     let icon = (!it.icon.is_empty())
@@ -1342,25 +1268,11 @@ fn spawn_sell_entry_row(
             })
             .with_children(|col| {
                 col.spawn((
-                    Text::new(title),
-                    nowrap(),
-                    TextFont {
-                        font: font.clone().into(),
-                        font_size: FontSize::Px(12.0),
-                        ..default()
-                    },
-                    TextColor(name_color),
+                    BitmapText::label(title, 12.0, name_color),
                 ));
                 if !subtitle.is_empty() {
                     col.spawn((
-                        Text::new(subtitle),
-                        nowrap(),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(9.8),
-                            ..default()
-                        },
-                        TextColor(TEXT_MUTED),
+                        BitmapText::label(subtitle, 9.8, TEXT_MUTED),
                     ));
                 }
             });
@@ -1378,14 +1290,7 @@ fn spawn_sell_entry_row(
         ))
         .with_children(|b| {
             b.spawn((
-                Text::new(format!("Bán (+{sell_val}l)")),
-                nowrap(),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(11.0),
-                    ..default()
-                },
-                TextColor(TEXT_JADE),
+                BitmapText::label(format!("Bán (+{sell_val}l)"), 11.0, TEXT_JADE),
             ));
         });
     });
@@ -1403,7 +1308,6 @@ fn rebuild_shop_contents(
     bag: &[crate::inv_ui::ClientItem],
     files: &Files,
     images: &mut Assets<Image>,
-    font: &Handle<Font>,
 ) {
     commands.entity(container_entity).despawn_related::<Children>();
     let qty = qty.clamp(1, 20);
@@ -1442,14 +1346,7 @@ fn rebuild_shop_contents(
                     ))
                     .with_children(|b| {
                         b.spawn((
-                            Text::new(label),
-                            nowrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(12.0),
-                                ..default()
-                            },
-                            TextColor(if active { TEXT_GOLD } else { TEXT_MAIN }),
+                            BitmapText::label(label, 12.0, if active { TEXT_GOLD } else { TEXT_MAIN }),
                         ));
                     });
                 }
@@ -1486,14 +1383,7 @@ fn rebuild_shop_contents(
                 ))
                 .with_children(|srow| {
                     srow.spawn((
-                        Text::new("Giá thu mua: 25% giá gốc (tối thiểu 1l)"),
-                        nowrap(),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(10.5),
-                            ..default()
-                        },
-                        TextColor(TEXT_MUTED),
+                        BitmapText::label("Giá thu mua: 25% giá gốc (tối thiểu 1l)", 10.5, TEXT_MUTED),
                     ));
                     if white_count > 0 {
                         srow.spawn((
@@ -1509,14 +1399,7 @@ fn rebuild_shop_contents(
                         ))
                         .with_children(|b| {
                             b.spawn((
-                                Text::new(format!("Bán {white_count} đồ trắng (+{white_total}l)")),
-                                nowrap(),
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(10.5),
-                                    ..default()
-                                },
-                                TextColor(TEXT_GOLD),
+                                BitmapText::label(format!("Bán {white_count} đồ trắng (+{white_total}l)"), 10.5, TEXT_GOLD),
                             ));
                         });
                     }
@@ -1538,18 +1421,11 @@ fn rebuild_shop_contents(
                 .with_children(|list| {
                     if visible.is_empty() {
                         list.spawn((
-                            Text::new("Hành trang không có vật phẩm nào có thể bán."),
-                            nowrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(12.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_MUTED),
+                            BitmapText::label("Hành trang không có vật phẩm nào có thể bán.", 12.0, TEXT_MUTED),
                         ));
                     } else {
                         for it in visible {
-                            spawn_sell_entry_row(list, files, images, font, it);
+                            spawn_sell_entry_row(list, files, images, it);
                         }
                     }
                 });
@@ -1584,14 +1460,7 @@ fn rebuild_shop_contents(
                     ))
                     .with_children(|qrow| {
                         qrow.spawn((
-                            Text::new(format!("Số lượng mua: x{qty}")),
-                            nowrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(11.5),
-                                ..default()
-                            },
-                            TextColor(TEXT_GOLD),
+                            BitmapText::label(format!("Số lượng mua: x{qty}"), 11.5, TEXT_GOLD),
                             ShopQtyLabel,
                         ));
                         qrow.spawn(Node {
@@ -1615,14 +1484,7 @@ fn rebuild_shop_contents(
                                 ))
                                 .with_children(|b| {
                                     b.spawn((
-                                        Text::new(lbl),
-                                        nowrap(),
-                                        TextFont {
-                                            font: font.clone().into(),
-                                            font_size: FontSize::Px(11.5),
-                                            ..default()
-                                        },
-                                        TextColor(TEXT_MAIN),
+                                        BitmapText::label(lbl, 11.5, TEXT_MAIN),
                                     ));
                                 });
                             }
@@ -1641,14 +1503,7 @@ fn rebuild_shop_contents(
                                 ))
                                 .with_children(|b| {
                                     b.spawn((
-                                        Text::new(format!("{preset}")),
-                                        nowrap(),
-                                        TextFont {
-                                            font: font.clone().into(),
-                                            font_size: FontSize::Px(11.0),
-                                            ..default()
-                                        },
-                                        TextColor(TEXT_GOLD),
+                                        BitmapText::label(format!("{preset}"), 11.0, TEXT_GOLD),
                                     ));
                                 });
                             }
@@ -1666,18 +1521,11 @@ fn rebuild_shop_contents(
                 .with_children(|list| {
                     if visible_entries.is_empty() {
                         list.spawn((
-                            Text::new("Không có vật phẩm nào trong quầy này."),
-                            nowrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(12.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_MUTED),
+                            BitmapText::label("Không có vật phẩm nào trong quầy này.", 12.0, TEXT_MUTED),
                         ));
                     } else {
                         for entry in visible_entries {
-                            spawn_shop_entry_row(list, files, images, font, entry, qty);
+                            spawn_shop_entry_row(list, files, images, entry, qty);
                         }
                     }
                 });
@@ -1709,25 +1557,11 @@ fn rebuild_shop_contents(
                         ))
                         .with_children(|b| {
                             b.spawn((
-                                Text::new("◀ Trước"),
-                                nowrap(),
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(11.0),
-                                    ..default()
-                                },
-                                TextColor(TEXT_GOLD),
+                                BitmapText::label("< Trước", 11.0, TEXT_GOLD),
                             ));
                         });
                     pager.spawn((
-                        Text::new(format!("Trang {} / {}", clamped_page + 1, total_pages)),
-                        nowrap(),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(11.5),
-                            ..default()
-                        },
-                        TextColor(TEXT_MAIN),
+                        BitmapText::label(format!("Trang {} / {}", clamped_page + 1, total_pages), 11.5, TEXT_MAIN),
                     ));
                     pager
                         .spawn((
@@ -1743,28 +1577,14 @@ fn rebuild_shop_contents(
                         ))
                         .with_children(|b| {
                             b.spawn((
-                                Text::new("Sau ▶"),
-                                nowrap(),
-                                TextFont {
-                                    font: font.clone().into(),
-                                    font_size: FontSize::Px(11.0),
-                                    ..default()
-                                },
-                                TextColor(TEXT_GOLD),
+                                BitmapText::label("Sau >", 11.0, TEXT_GOLD),
                             ));
                         });
                 });
         }
 
         panel.spawn((
-            Text::new("Mẹo: Chuột phải vào vật phẩm trong Hành trang bên phải để bán nhanh!"),
-            nowrap(),
-            TextFont {
-                font: font.clone().into(),
-                font_size: FontSize::Px(10.0),
-                ..default()
-            },
-            TextColor(TEXT_MUTED),
+            BitmapText::label("Mẹo: Chuột phải vào vật phẩm trong Hành trang bên phải để bán nhanh!", 10.0, TEXT_MUTED),
         ));
     });
 }
@@ -1773,7 +1593,6 @@ pub fn spawn_shop_ui(
     commands: &mut Commands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: Handle<Font>,
 ) {
     let _ = (&files, &images);
     commands
@@ -1814,10 +1633,7 @@ pub fn spawn_shop_ui(
                 ))
                 .with_children(|hdr| {
                     hdr.spawn((
-                        Text::new("Cửa Hàng"),
-                        nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(14.5), ..default() },
-                        TextColor(TEXT_GOLD),
+                        BitmapText::label("Cửa Hàng", 14.5, TEXT_GOLD),
                         ShopTitleText,
                     ));
                     hdr.spawn(Node {
@@ -1828,10 +1644,7 @@ pub fn spawn_shop_ui(
                     })
                     .with_children(|right| {
                         right.spawn((
-                            Text::new("Ngân lượng: 0 lượng"),
-                            nowrap(),
-                            TextFont { font: font.clone().into(), font_size: FontSize::Px(12.0), ..default() },
-                            TextColor(TEXT_JADE),
+                            BitmapText::label("Ngân lượng: 0 lượng", 12.0, TEXT_JADE),
                             ShopCashText,
                         ));
                         right.spawn((
@@ -1850,10 +1663,7 @@ pub fn spawn_shop_ui(
                         ))
                         .with_children(|b| {
                             b.spawn((
-                                Text::new("×"),
-                                nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(15.0), ..default() },
-                                TextColor(Color::WHITE),
+                                BitmapText::label("×", 15.0, Color::WHITE),
                             ));
                         });
                     });
@@ -2184,7 +1994,6 @@ pub fn update_shop_ui(
                 &inp.inv.bag,
                 &inp.files,
                 &mut inp.images,
-                &inp.font.0,
             );
             inp.shop.loaded_shop_id = inp.shop.shop_id;
             inp.shop.loaded_qty = inp.shop.qty;
@@ -2239,374 +2048,7 @@ pub fn update_shop_ui(
 }
 
 // ============================================================================
-// 3. UiMsgCentrePad — Classic Bottom-Left Chat Box + Channel Tabs + Input
-// ============================================================================
-
-pub const CHAT_CHANNELS: &[(&str, &str)] = &[
-    ("all", "Tất cả"),
-    ("whisper", "Mật"),
-    ("team", "Tổ đội"),
-    ("tong", "Bang"),
-    ("faction", "Phái"),
-    ("other", "Khác"),
-];
-
-const CHAT_LINES_SHOWN: usize = 7;
-
-#[derive(Clone, Debug)]
-pub struct ChatEntry {
-    pub channel: String,
-    pub text: String,
-    pub color: Color,
-}
-
-#[derive(Resource)]
-pub struct ChatState {
-    pub active_channel: usize,
-    pub typing: bool,
-    pub draft: String,
-    pub lines: Vec<ChatEntry>,
-}
-
-impl Default for ChatState {
-    fn default() -> Self {
-        Self {
-            active_channel: 0,
-            typing: false,
-            draft: String::new(),
-            lines: vec![
-                ChatEntry {
-                    channel: "other".into(),
-                    text: "[Hệ thống] Chào mừng đến với Võ Lâm Truyền Kỳ!".into(),
-                    color: TEXT_GOLD,
-                },
-                ChatEntry {
-                    channel: "other".into(),
-                    text: "[Phím tắt] Enter: Chat · H: Lên ngựa · G: Bản đồ TG · I: Hành trang · 1–9: Uống thuốc".into(),
-                    color: TEXT_JADE,
-                },
-            ],
-        }
-    }
-}
-
-impl ChatState {
-    pub fn push(&mut self, channel: &str, text: String, color: Color) {
-        self.lines.push(ChatEntry {
-            channel: channel.to_string(),
-            text,
-            color,
-        });
-        if self.lines.len() > 60 {
-            self.lines.remove(0);
-        }
-    }
-
-    pub fn push_sys(&mut self, msg: impl AsRef<str>) {
-        let cleaned = crate::dialog_ui::strip_jx_tags(msg.as_ref())
-            .trim()
-            .to_string();
-        if cleaned.is_empty() {
-            return;
-        }
-        self.push("other", format!("[Hệ thống] {cleaned}"), TEXT_GOLD);
-    }
-}
-
-#[derive(Component)]
-pub struct ChatLineSlot(pub usize);
-
-#[derive(Component)]
-pub struct ChatTabBtn(pub usize);
-
-#[derive(Component)]
-pub struct ChatInputBox;
-
-#[derive(Component)]
-pub struct ChatInputText;
-
-pub fn spawn_chat_ui(commands: &mut Commands, font: Handle<Font>) {
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(8.0),
-                bottom: Val::Px(70.0),
-                width: Val::Px(340.0),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(3.0),
-                padding: UiRect::all(Val::Px(6.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::all(Val::Px(4.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.03, 0.03, 0.02, 0.58)),
-            BorderColor::all(Color::srgba(0.55, 0.45, 0.25, 0.45)),
-            GlobalZIndex(UiLayer::HUD_CHAT),
-            UiSurface::new(UiSurfaceKind::Chat, UiLayer::HUD_CHAT),
-        ))
-        .with_children(|panel| {
-            // Message lines
-            for i in 0..CHAT_LINES_SHOWN {
-                panel.spawn((
-                    Text::new(""),
-                    TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                    TextColor(TEXT_MAIN),
-                    ChatLineSlot(i),
-                ));
-            }
-
-            // Channel tabs row (`Tất cả`, `Mật`, `Tổ đội`, `Bang`, `Phái`, `Khác`)
-            panel
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(4.0),
-                        margin: UiRect::top(Val::Px(2.0)),
-                        ..default()
-                    },
-                    UiBlocker,
-                ))
-                .with_children(|tabs| {
-                    for (idx, &(_, label)) in CHAT_CHANNELS.iter().enumerate() {
-                        tabs.spawn((
-                            Node {
-                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                                border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::all(Val::Px(3.0)),
-                                ..default()
-                            },
-                            BackgroundColor(if idx == 0 { BG_BTN_HI } else { Color::srgba(0.08, 0.07, 0.05, 0.75) }),
-                            BorderColor::all(BORDER_DIM),
-                            ChatTabBtn(idx),
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new(label),
-                                nowrap(),
-                                TextFont { font: font.clone().into(), font_size: FontSize::Px(10.5), ..default() },
-                                TextColor(if idx == 0 { TEXT_JADE } else { TEXT_MAIN }),
-                            ));
-                        });
-                    }
-                });
-
-            // Chat input row (visible when `chat.typing == true`)
-            panel
-                .spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(3.0)),
-                        display: Display::None,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.08, 0.09, 0.04, 0.90)),
-                    BorderColor::all(BORDER_GOLD),
-                    UiBlocker,
-                    ChatInputBox,
-                ))
-                .with_children(|inp| {
-                    inp.spawn((
-                        Text::new("Chat: "),
-                        nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(11.5), ..default() },
-                        TextColor(Color::srgb_u8(254, 255, 160)),
-                        ChatInputText,
-                    ));
-                });
-        });
-}
-
-pub fn update_chat_ui(
-    f: Res<Form>,
-    mut kb: MessageReader<KeyboardInput>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    dialog: Res<DialogState>,
-    minimap: Res<crate::minimap::MinimapState>,
-    p0: Res<crate::p0_ui::P0State>,
-    net: Res<Net>,
-    audio: Res<Audio>,
-    mut chat: ResMut<ChatState>,
-    mut ui_pointer: ResMut<UiPointerState>,
-    remote: Res<crate::RemotePlayers>,
-    inv: Res<crate::inv_ui::InventoryState>,
-    mut tab_q: Query<(&ChatTabBtn, &ComputedNode, &UiGlobalTransform, &mut BackgroundColor)>,
-    mut line_q: Query<(&ChatLineSlot, &mut Text, &mut TextColor), Without<ChatInputText>>,
-    mut input_box_q: Query<&mut Node, With<ChatInputBox>>,
-    mut input_txt_q: Query<&mut Text, (With<ChatInputText>, Without<ChatLineSlot>)>,
-) {
-    if !f.in_game {
-        return;
-    }
-
-    // Channel tab clicks. Hit-test the tab rectangles directly (no reliance on the
-    // panel-level surface) so tabs remain clickable even if another HUD layer overlaps.
-    let allow_ptr = ui_pointer.active_modal.is_none();
-    let cursor = if allow_ptr { ui_pointer.cursor_phys } else { None };
-    let pressed_now = mouse.just_pressed(MouseButton::Left);
-    let released = mouse.just_released(MouseButton::Left);
-    for (tab, cn, tf, mut bg) in &mut tab_q {
-        let hot = cursor.is_some_and(|pt| cn.size.x > 0.0 && cn.contains_point(*tf, pt));
-        if hot && (pressed_now || released) && cursor.is_some() {
-            if chat.active_channel != tab.0 {
-                chat.active_channel = tab.0;
-                audio.play_ui(UiSound::OverOutgameBtn);
-            }
-            ui_pointer.consume_left();
-        }
-        bg.0 = if chat.active_channel == tab.0 {
-            BG_BTN_HI
-        } else if hot {
-            BG_BTN
-        } else {
-            Color::srgba(0.08, 0.07, 0.05, 0.75)
-        };
-    }
-
-    // Enter to toggle chat typing & capture characters (skip while minimap or StoreBox input is active)
-    if !dialog.open && !minimap.blocks_keyboard() && !p0.blocks_keyboard() && ui_pointer.active_modal.is_none() {
-        for ev in kb.read() {
-            if !ev.state.is_pressed() {
-                continue;
-            }
-            match &ev.logical_key {
-                Key::Enter => {
-                    if chat.typing {
-                        let msg = chat.draft.trim().to_string();
-                        if !msg.is_empty() {
-                            if let Some(rest) = msg.strip_prefix('/') {
-                                let mut it = rest.split_whitespace();
-                                let cmd = it.next().unwrap_or("").to_ascii_lowercase();
-                                let target_name = rest.split_once(' ').map(|(_, v)| v.trim().to_string()).unwrap_or_default();
-                                match cmd.as_str() {
-                                    "giup" | "help" => {
-                                        chat.push_sys("Lệnh: /gd <tên> mở giao dịch · /tui xem túi đồ · /dua <uid> [sl] đưa đồ · /lay <uid> lấy lại · /tien <số> đưa tiền · /khoa khóa · /nhan đồng ý · /tu từ chối · /huy hủy");
-                                    }
-                                    "tui" => {
-                                        if inv.bag.is_empty() {
-                                            chat.push_sys("Hành trang trống.");
-                                        } else {
-                                            for it in inv.bag.iter().take(20) {
-                                                chat.push_sys(format!("[{}] {} x{}", it.uid, it.name, it.count));
-                                            }
-                                        }
-                                    }
-                                    "gd" => {
-                                        let found = if let Ok(id) = target_name.parse::<u32>() {
-                                            Some((id, target_name.clone()))
-                                        } else {
-                                            remote.names.iter()
-                                                .find(|(_, n)| n.eq_ignore_ascii_case(&target_name))
-                                                .map(|(id, n)| (*id, n.clone()))
-                                        };
-                                        match found {
-                                            Some((id, name)) => {
-                                                let _ = net.tx.send(format!("trade {id}"));
-                                                chat.push_sys(format!("Đã gửi lời mời giao dịch tới [{name}]."));
-                                            }
-                                            None => chat.push_sys("Không thấy người chơi đó quanh đây. Hãy lại gần và thử lại."),
-                                        }
-                                    }
-                                    "nhan" => { let _ = net.tx.send("trade_accept".into()); }
-                                    "tu" => { let _ = net.tx.send("trade_decline".into()); }
-                                    "huy" => { let _ = net.tx.send("trade_cancel".into()); }
-                                    "khoa" => { let _ = net.tx.send("trade_lock".into()); }
-                                    "tien" => {
-                                        match it.next().and_then(|v| v.parse::<i32>().ok()) {
-                                            Some(n) if n >= 0 => { let _ = net.tx.send(format!("trade_cash {n}")); }
-                                            _ => chat.push_sys("Dùng: /tien <số lượng>"),
-                                        }
-                                    }
-                                    "dua" => {
-                                        match it.next().and_then(|v| v.parse::<u32>().ok()) {
-                                            Some(uid) => {
-                                                let qty = it.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).max(1);
-                                                let _ = net.tx.send(format!("trade_offer {uid} {qty}"));
-                                            }
-                                            None => chat.push_sys("Dùng: /dua <uid> [số lượng]"),
-                                        }
-                                    }
-                                    "lay" => {
-                                        match it.next().and_then(|v| v.parse::<u32>().ok()) {
-                                            Some(uid) => { let _ = net.tx.send(format!("trade_remove {uid}")); }
-                                            None => chat.push_sys("Dùng: /lay <uid>"),
-                                        }
-                                    }
-                                    _ => chat.push_sys("Lệnh không hợp lệ. Gõ /giup để xem hướng dẫn."),
-                                }
-                            } else {
-                                let ch = CHAT_CHANNELS
-                                    .get(chat.active_channel)
-                                    .map(|c| c.0)
-                                    .unwrap_or("all");
-                                let _ = net.tx.send(format!("say {ch} {msg}"));
-                            }
-                        }
-                        chat.draft.clear();
-                        chat.typing = false;
-                    } else {
-                        chat.typing = true;
-                    }
-                }
-                Key::Backspace if chat.typing => {
-                    chat.draft.pop();
-                }
-                _ if chat.typing => {
-                    if let Some(t) = &ev.text {
-                        for ch in t.chars().filter(|c| !c.is_control()) {
-                            if chat.draft.len() < 120 {
-                                chat.draft.push(ch);
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    } else {
-        kb.clear();
-    }
-
-    // Sync input box visibility & draft text
-    for mut n in &mut input_box_q {
-        n.display = if chat.typing { Display::Flex } else { Display::None };
-    }
-    let ch_lbl = CHAT_CHANNELS
-        .get(chat.active_channel)
-        .map(|c| c.1)
-        .unwrap_or("Tất cả");
-    for mut t in &mut input_txt_q {
-        t.0 = format!("[{ch_lbl}] {}_", chat.draft);
-    }
-
-    // Sync visible filtered lines
-    let active_key = CHAT_CHANNELS
-        .get(chat.active_channel)
-        .map(|c| c.0)
-        .unwrap_or("all");
-    let filtered: Vec<&ChatEntry> = chat
-        .lines
-        .iter()
-        .filter(|e| active_key == "all" || e.channel == active_key)
-        .collect();
-    let start = filtered.len().saturating_sub(CHAT_LINES_SHOWN);
-    let shown = &filtered[start..];
-
-    for (slot, mut t, mut c) in &mut line_q {
-        if let Some(entry) = shown.get(slot.0) {
-            t.0 = entry.text.clone();
-            c.0 = entry.color;
-        } else {
-            t.0.clear();
-        }
-    }
-}
-
-// ============================================================================
-// 4. Horse Riding (`H` / toolbar button) & Quick-Slot Potions (`1` to `9`)
+// 3. Horse Riding (`H` / toolbar button) & Quick-Slot Potions (`1` to `9`)
 // ============================================================================
 
 #[derive(Component)]
@@ -2660,7 +2102,7 @@ pub fn handle_horse_and_potions(
 }
 
 // ============================================================================
-// 5. KMissle — Data-Driven Skill Projectiles & Impact Burst Visuals
+// 4. KMissle — Data-Driven Skill Projectiles & Impact Burst Visuals
 // ============================================================================
 
 /// Map screen-space vector `(vx, vy_screen)` (down positive) to `dirs` evenly spaced directions

@@ -5,9 +5,10 @@
 use bevy::prelude::*;
 use bevy::ui::BorderGradient;
 
+use crate::bitmap_font::BitmapText;
 use crate::bag_layout::{btn_frame, BtnSpec, SCALE};
 use crate::files::Files;
-use crate::hud_ui::{txt_nowrap, HudBtn, HudBtnAction, PanelKind, StatusField, StatusPanel, StatusPortrait, StatusTextTag};
+use crate::hud_ui::{HudBtn, HudBtnAction, PanelKind, StatusField, StatusPanel, StatusPortrait, StatusTextTag};
 use crate::inv_ui::{InvEquipIcon, InvEquipSlotBtn};
 use crate::ui_manager::{UiLayer, UiSurface, UiSurfaceKind, LEFT_DOCK_LEFT, LEFT_DOCK_TOP};
 
@@ -197,7 +198,6 @@ pub fn spawn_status_window(
     commands: &mut Commands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: &Handle<Font>,
     role_name: &str,
     open: bool,
 ) {
@@ -238,10 +238,7 @@ pub fn spawn_status_window(
             w.spawn(Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, overflow: Overflow::clip(), ..abs_node(spec.rect) })
                 .with_children(|c| {
                     c.spawn((
-                        Text::new(text),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: bevy::text::FontSize::Px(spec.font * SCALE), ..default() },
-                        TextColor(Color::srgb_u8(r, g, b)),
+                        BitmapText::label(text, spec.font * SCALE, Color::srgb_u8(r, g, b)),
                         StatusTextTag(f),
                     ));
                 });

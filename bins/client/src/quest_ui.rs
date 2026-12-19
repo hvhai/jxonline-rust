@@ -2,14 +2,15 @@
 
 use bevy::prelude::*;
 
+use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::dialog_ui::DialogState;
 use crate::hud_ui::{
-    txt_nowrap, HudActions, UiBlocker, BG_CARD, BG_CLOSE, BG_HEADER, BG_PANEL, BORDER_DIM,
+    HudActions, UiBlocker, BG_CARD, BG_CLOSE, BG_HEADER, BG_PANEL, BORDER_DIM,
     BORDER_GOLD, BORDER_GOLD_HI, TEXT_GOLD, TEXT_MAIN, TEXT_MUTED,
 };
 use crate::ui_manager::{UiLayer, UiPointerState, UiSurface, UiSurfaceKind};
-use crate::{CjkFont, Form};
+use crate::{Form};
 
 const BG_CLOSE_HI: Color = Color::srgb_u8(154, 48, 38);
 const TEXT_JADE: Color = Color::srgb_u8(140, 228, 168);
@@ -80,7 +81,7 @@ pub struct QuestCloseBtn {
     was_hot: bool,
 }
 
-pub fn spawn_quest_panel(commands: &mut Commands, font: Handle<Font>) {
+pub fn spawn_quest_panel(commands: &mut Commands) {
     commands
         .spawn((
             Node {
@@ -118,14 +119,7 @@ pub fn spawn_quest_panel(commands: &mut Commands, font: Handle<Font>) {
             ))
             .with_children(|hdr| {
                 hdr.spawn((
-                    Text::new("Nhiệm Vụ & Nhật Ký  [F12]"),
-                    txt_nowrap(),
-                    TextFont {
-                        font: font.clone().into(),
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_GOLD),
+                    BitmapText::label("Nhiệm Vụ & Nhật Ký  [F12]", 14.0, TEXT_GOLD),
                 ));
                 hdr.spawn((
                     Node {
@@ -142,14 +136,7 @@ pub fn spawn_quest_panel(commands: &mut Commands, font: Handle<Font>) {
                 ))
                 .with_children(|b| {
                     b.spawn((
-                        Text::new("X"),
-                        txt_nowrap(),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(12.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_MAIN),
+                        BitmapText::label("X", 12.0, TEXT_MAIN),
                     ));
                 });
             });
@@ -175,7 +162,7 @@ pub fn update_quest_input(
     f: Res<Form>,
     dialog: Res<DialogState>,
     minimap: Res<crate::minimap::MinimapState>,
-    chat: Res<crate::jx_features::ChatState>,
+    chat: Res<crate::chat_ui::ChatState>,
     mut actions: ResMut<HudActions>,
     mut state: ResMut<QuestJournalState>,
     mut ui_pointer: ResMut<UiPointerState>,
@@ -234,7 +221,6 @@ fn status_badge(status: &str) -> (&'static str, Color) {
 pub fn sync_quest_ui(
     mut commands: Commands,
     f: Res<Form>,
-    font: Res<CjkFont>,
     mut state: ResMut<QuestJournalState>,
     mut panel_q: Query<&mut Node, With<QuestPanel>>,
     body_q: Query<(Entity, Option<&Children>), With<QuestBody>>,
@@ -266,17 +252,9 @@ pub fn sync_quest_ui(
         }
     }
 
-    let font_h = font.0.clone();
     commands.entity(body_entity).with_children(|body| {
         body.spawn((
-            Text::new("HƯỚNG DẪN NHIỆM VỤ HIỆN TẠI"),
-            txt_nowrap(),
-            TextFont {
-                font: font_h.clone().into(),
-                font_size: FontSize::Px(12.0),
-                ..default()
-            },
-            TextColor(TEXT_GOLD),
+            BitmapText::label("HƯỚNG DẪN NHIỆM VỤ HIỆN TẠI", 12.0, TEXT_GOLD),
         ));
 
         let active_entries: Vec<&ClientQuestEntry> = state
@@ -287,13 +265,7 @@ pub fn sync_quest_ui(
 
         if active_entries.is_empty() {
             body.spawn((
-                Text::new("Hiện không có nhiệm vụ nào chưa hoàn thành."),
-                TextFont {
-                    font: font_h.clone().into(),
-                    font_size: FontSize::Px(12.5),
-                    ..default()
-                },
-                TextColor(TEXT_MUTED),
+                BitmapText::label("Hiện không có nhiệm vụ nào chưa hoàn thành.", 12.5, TEXT_MUTED),
             ));
         } else {
             for q in active_entries {
@@ -312,34 +284,16 @@ pub fn sync_quest_ui(
                 ))
                 .with_children(|card| {
                     card.spawn((
-                        Text::new(format!("{badge} {}", q.title)),
-                        TextFont {
-                            font: font_h.clone().into(),
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(badge_color),
+                        BitmapText::label(format!("{badge} {}", q.title), 13.0, badge_color).wrapped(480.0),
                     ));
                     if !q.location.is_empty() {
                         card.spawn((
-                            Text::new(format!("Vị trí: {}", q.location)),
-                            TextFont {
-                                font: font_h.clone().into(),
-                                font_size: FontSize::Px(12.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_GOLD),
+                            BitmapText::label(format!("Vị trí: {}", q.location), 12.0, TEXT_GOLD).wrapped(480.0),
                         ));
                     }
                     if !q.desc.is_empty() {
                         card.spawn((
-                            Text::new(q.desc.clone()),
-                            TextFont {
-                                font: font_h.clone().into(),
-                                font_size: FontSize::Px(12.0),
-                                ..default()
-                            },
-                            TextColor(TEXT_MAIN),
+                            BitmapText::label(q.desc.clone(), 12.0, TEXT_MAIN).wrapped(480.0),
                         ));
                     }
                 });
@@ -359,25 +313,12 @@ pub fn sync_quest_ui(
             ));
 
             body.spawn((
-                Text::new("NHẬT KÝ NHIỆM VỤ ĐANG LÀM"),
-                txt_nowrap(),
-                TextFont {
-                    font: font_h.clone().into(),
-                    font_size: FontSize::Px(12.0),
-                    ..default()
-                },
-                TextColor(TEXT_GOLD),
+                BitmapText::label("NHẬT KÝ NHIỆM VỤ ĐANG LÀM", 12.0, TEXT_GOLD),
             ));
 
             for note in state.notes.iter().take(10) {
                 body.spawn((
-                    Text::new(format!("• {note}")),
-                    TextFont {
-                        font: font_h.clone().into(),
-                        font_size: FontSize::Px(12.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_MAIN),
+                    BitmapText::label(format!("• {note}"), 12.0, TEXT_MAIN).wrapped(480.0),
                 ));
             }
         }

@@ -88,6 +88,7 @@ The client opens on the start screen: **Bắt đầu trò chơi** → pick a ser
 | Kỳ Trân Các button (bottom bar) | Kỳ Trân Các Shop (Thuốc, Chiến Mã, Rương Hoàng Kim) |
 | `H` | Mount / Dismount Horse (Lên / Xuống ngựa) |
 | `1`–`9` | Use the item in quick slot 1–9. Drop a bag item on a slot to bind it; right-click a slot to use it |
+| Left-click with an item on the mouse | Put it down. An item in the way changes places with it |
 | `Shift` + left-click | Split a stack in the bag or chest |
 | Arrow keys | Move (or use the left mouse button) |
 | `Space` | Khinh Công leap towards the cursor, once learned |
@@ -96,7 +97,8 @@ The client opens on the start screen: **Bắt đầu trò chơi** → pick a ser
 | Right-click | Use the skill in the right slot |
 | `Ctrl` + right-click | Open the menu of another player, when you can invite them to your party |
 | `Tab` | Toggle Minimap |
-| `Enter` | Open / Send Chat |
+| `Enter` | Open / Send Chat. The button at the left of the input selects the channel: everyone, party or faction |
+| `↑` / `↓`, `Enter`, `1`–`9` | Choose an answer in an NPC dialog |
 | `F2`–`F8` | Select the bound skill. Press the key while hovering a skill to bind it |
 | `M` | Mute / Unmute Audio |
 | `-` / `=` | Volume down / up |

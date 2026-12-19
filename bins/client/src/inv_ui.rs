@@ -6,10 +6,11 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use bevy::ui::{AngularColorStop, BorderGradient, ConicGradient, Gradient, UiPosition};
 
+use crate::bitmap_font::BitmapText;
 use crate::audio::{Audio, UiSound};
 use crate::dialog_ui::DialogState;
 use crate::files::Files;
-use crate::hud_ui::{load_icon, txt_nowrap, InGameUiState, PlayerStats, UiBlocker, BORDER_DIM, BORDER_GOLD_HI};
+use crate::hud_ui::{load_icon, InGameUiState, PlayerStats, UiBlocker, BORDER_DIM, BORDER_GOLD_HI};
 use crate::bag_layout::{
     cell_rect, item_rect, money_text, tab_colors, tab_rect, xu_text, BagBtn, BAG_IMG, CELL, GOLD_ICON, GOLD_RECT, GOLD_RGB,
     GRID_LEFT, GRID_ROWS, GRID_TOP, GRID_W, MONEY_FONT, MONEY_ICON, MONEY_RECT, MONEY_RGB, SCALE,
@@ -476,7 +477,7 @@ impl ClientItem {
         }
         if self.max_durability > 0 {
             if self.is_indestructible() {
-                s.push("Bền: ∞".to_string());
+                s.push("Bền: không hỏng".to_string());
             } else {
                 s.push(format!("Bền {}/{}", self.durability.max(0), self.max_durability));
             }
@@ -693,7 +694,6 @@ fn spawn_spr_at(w: &mut ChildSpawnerCommands, files: &Files, images: &mut Assets
 /// A text line centred in an ini rect.
 fn spawn_ini_text(
     w: &mut ChildSpawnerCommands,
-    font: &Handle<Font>,
     r: (f32, f32, f32, f32),
     size: f32,
     color: (u8, u8, u8),
@@ -714,10 +714,7 @@ fn spawn_ini_text(
     })
     .with_children(|c| {
         c.spawn((
-            Text::new(text),
-            txt_nowrap(),
-            TextFont { font: font.clone().into(), font_size: FontSize::Px(size * SCALE), ..default() },
-            TextColor(rgb(color)),
+            BitmapText::label(text, size * SCALE, rgb(color)),
             tag,
         ));
     });
@@ -728,7 +725,6 @@ pub fn spawn_inventory_panel(
     commands: &mut Commands,
     files: &Files,
     images: &mut Assets<Image>,
-    font: Handle<Font>,
     open: bool,
 ) {
     let bg = crate::ui::load_spr_frame(files, images, BAG_IMG, 0);
@@ -776,10 +772,7 @@ pub fn spawn_inventory_panel(
             ))
             .with_children(|tb| {
                 tb.spawn((
-                    Text::new((t_idx + 1).to_string()),
-                    txt_nowrap(),
-                    TextFont { font: font.clone().into(), font_size: FontSize::Px(TAB_FONT * SCALE), ..default() },
-                    TextColor(rgb(TAB_TEXT_RGB)),
+                    BitmapText::label((t_idx + 1).to_string(), TAB_FONT * SCALE, rgb(TAB_TEXT_RGB)),
                 ));
             });
         }
@@ -841,10 +834,7 @@ pub fn spawn_inventory_panel(
                         InvBagIcon(idx),
                     ));
                     cell.spawn((
-                        Text::new(""),
-                        txt_nowrap(),
-                        TextFont { font: font.clone().into(), font_size: FontSize::Px(9.0 * SCALE), ..default() },
-                        TextColor(Color::WHITE),
+                        BitmapText::label("", 9.0 * SCALE, Color::WHITE),
                         Node { position_type: PositionType::Absolute, right: Val::Px(1.0), bottom: Val::Px(0.0), ..default() },
                         InvTextTag(InvTextKind::BagCount(idx)),
                     ));
@@ -854,9 +844,9 @@ pub fn spawn_inventory_panel(
 
         // Tiền and Xu lines (R2, R2a).
         spawn_spr_at(w, files, images, MONEY_ICON.0, MONEY_ICON.1, MONEY_ICON.2);
-        spawn_ini_text(w, &font, MONEY_RECT, MONEY_FONT, MONEY_RGB, &money_text(0), InvTextTag(InvTextKind::Money));
+        spawn_ini_text(w, MONEY_RECT, MONEY_FONT, MONEY_RGB, &money_text(0), InvTextTag(InvTextKind::Money));
         spawn_spr_at(w, files, images, GOLD_ICON.0, GOLD_ICON.1, GOLD_ICON.2);
-        spawn_ini_text(w, &font, GOLD_RECT, MONEY_FONT, GOLD_RGB, &xu_text(0), InvTextTag(InvTextKind::Xu));
+        spawn_ini_text(w, GOLD_RECT, MONEY_FONT, GOLD_RGB, &xu_text(0), InvTextTag(InvTextKind::Xu));
 
         // Buttons with their sprite frames (R4); `status_ui::sync_status_window` draws them.
         for b in BagBtn::ALL {
@@ -1161,7 +1151,7 @@ pub fn sync_inventory_ui(
     mut bag_btns: Query<(&InvBagSlotBtn, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut BorderGradient), (Without<InvEquipSlotBtn>, Without<InvBagCell>, Without<InvBagTabBtn>, Without<InventoryPanel>, Without<InvBagIcon>, Without<InvEquipIcon>)>,
     mut eq_icons: Query<(&InvEquipIcon, &mut Node, &mut ImageNode, &mut Visibility), (Without<InvBagIcon>, Without<InvTextTag>, Without<InventoryPanel>, Without<InvBagSlotBtn>)>,
     mut bag_icons: Query<(&InvBagIcon, &mut Node, &mut ImageNode, &mut Visibility), (Without<InvEquipIcon>, Without<InvTextTag>, Without<InventoryPanel>, Without<InvBagSlotBtn>)>,
-    mut texts: Query<(&InvTextTag, &mut Text, &mut TextColor), (Without<InvEquipIcon>, Without<InvBagIcon>)>,
+    mut texts: Query<(&InvTextTag, &mut BitmapText), (Without<InvEquipIcon>, Without<InvBagIcon>)>,
 ) {
     let f = &res.f;
     let ui_state = &res.ui_state;
@@ -1232,8 +1222,9 @@ pub fn sync_inventory_ui(
     }
 
     let held_preview = inv.find_held_item(&p0.box_items).zip(inv.hovered_bag_cell).map(|(it, cell)| {
-        let own = inv.held.filter(|h| h.origin == HeldOrigin::Bag).map(|h| h.uid);
-        DropPreview::new(it, &inv.bag, inv.active_tab, cell, own)
+        let in_chest = inv.held.is_some_and(|h| h.origin == HeldOrigin::StoreBox);
+        let from = in_chest.then_some((p0.box_items.as_slice(), crate::p0_ui::BOX_TABS));
+        DropPreview::new(it, (&inv.bag, BAG_TABS), inv.active_tab, cell, from)
     });
     for (cell, mut bg, mut border) in &mut bag_cells {
         // The art draws the empty cells.
@@ -1320,21 +1311,21 @@ pub fn sync_inventory_ui(
         *vis = Visibility::Hidden;
     }
 
-    for (tag, mut t, mut color) in &mut texts {
+    for (tag, mut t) in &mut texts {
         match tag.0 {
-            InvTextKind::Money => t.0 = money_text(stats.cash as i64),
+            InvTextKind::Money => t.text = money_text(stats.cash as i64),
             // The game has no Xu currency yet (spec R2).
-            InvTextKind::Xu => t.0 = xu_text(0),
+            InvTextKind::Xu => t.text = xu_text(0),
             InvTextKind::BagCount(idx) => {
                 if let Some(it) = page.get(idx).map(|&i| &inv.bag[i]) {
                     if it.genre == 1 || it.genre == 5 || it.count > 1 {
-                        t.0 = format!("x{}", it.count);
-                        color.0 = Color::WHITE;
+                        t.text = format!("x{}", it.count);
+                        t.color = Color::WHITE;
                     } else {
-                        t.0.clear();
+                        t.text.clear();
                     }
                 } else {
-                    t.0.clear();
+                    t.text.clear();
                 }
             }
         }

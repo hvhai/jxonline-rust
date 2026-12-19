@@ -314,8 +314,16 @@ pub struct DropPreview {
 }
 
 impl DropPreview {
-    /// `cell` is the one under the cursor. `own` is the uid to ignore when the item is moved inside the same grid.
-    pub fn new(item: &ClientItem, items: &[ClientItem], tab: u8, cell: (u8, u8), own: Option<u32>) -> Self {
+    /// `cell` is the one under the cursor. `from` is the grid the item comes from with its
+    /// number of pages, or `None` when the item is moved inside `items`, which has `tabs` pages.
+    pub fn new(
+        item: &ClientItem,
+        (items, tabs): (&[ClientItem], u8),
+        tab: u8,
+        cell: (u8, u8),
+        from: Option<(&[ClientItem], u8)>,
+    ) -> Self {
+        let own = from.is_none().then_some(item.uid);
         let cell = put_down_cell(item, cell);
         let (x, y) = (cell.0 as usize, cell.1 as usize);
         let (w, h) = item.dims();
@@ -332,8 +340,38 @@ impl DropPreview {
                 && (iy..iy + ih).contains(&y)
         };
         let ok = grid_can_place_items(items, tab, BAG_GRID_W, BAG_GRID_H, x, y, w, h, own)
-            || items.iter().enumerate().any(|(i, it)| stacks(it, i));
+            || items.iter().enumerate().any(|(i, it)| stacks(it, i))
+            || Self::exchanges(item, (items, tabs), (tab, x, y), from);
         Self { x, y, w, h, ok }
+    }
+
+    /// The server puts the only item in the way in the old place of `item`, or in the first
+    /// free place of the grid `item` comes from (`plan_exchange` in the GameServer).
+    fn exchanges(
+        item: &ClientItem,
+        (items, tabs): (&[ClientItem], u8),
+        (tab, x, y): (u8, usize, usize),
+        from: Option<(&[ClientItem], u8)>,
+    ) -> bool {
+        let (w, h) = item.dims();
+        let fits = |items: &[ClientItem], tab, x, y, (w, h)| {
+            grid_can_place_items(items, tab, BAG_GRID_W, BAG_GRID_H, x, y, w, h, None)
+        };
+        if x + w > BAG_GRID_W || y + h > BAG_GRID_H {
+            return false;
+        }
+        let mut in_the_way =
+            items.iter().filter(|i| i.uid != item.uid && !fits(std::slice::from_ref(*i), tab, x, y, (w, h)));
+        let (Some(other), None) = (in_the_way.next(), in_the_way.next()) else { return false };
+        let (source, tabs) = from.unwrap_or((items, tabs));
+        let mut after: Vec<ClientItem> =
+            source.iter().filter(|i| i.uid != item.uid && i.uid != other.uid).cloned().collect();
+        if from.is_none() {
+            after.push(ClientItem { grid_tab: tab, grid_x: x as u8, grid_y: y as u8, ..item.clone() });
+        }
+        (0..tabs).any(|t| {
+            (0..BAG_GRID_H).any(|y| (0..BAG_GRID_W).any(|x| fits(&after, t, x, y, other.dims())))
+        })
     }
 
     /// Colour of the cells `x..x + w`, `y..y + h` when the carried item covers any of them.
@@ -773,18 +811,27 @@ mod tests {
         let potion = |uid: u32, x: u8| item(&format!("{uid} 0 0 0 1 0 -1 0 0 0 0 0 40 none p.spr g1:5:-1:0:1:1:{x}:0:0 P"));
         let blade = sword(0, 0, 25, "none");
         let items = [blade.clone(), potion(8, 2), potion(9, 3)];
-        let drop = |it: &ClientItem, x, y| DropPreview::new(it, &items, 0, (x, y), Some(it.uid));
+        let drop = |it: &ClientItem, x, y| DropPreview::new(it, (&items, 1), 0, (x, y), None);
         assert!(drop(&blade, 4, 0).ok && drop(&blade, 0, 1).ok, "free cells and its own cells");
-        assert!(!drop(&blade, 2, 0).ok, "a potion is in the way");
+        assert!(drop(&blade, 2, 0).ok, "one potion makes room");
+        let wide = ClientItem { width: 2, ..blade.clone() };
+        assert!(!drop(&wide, 3, 0).ok, "two potions are in the way");
         assert!(drop(&blade, 4, 9).ok, "moved up to stay inside the grid");
         assert_eq!(drop(&blade, 4, 5).color_over(4, 4, 1, 1), Some(CELL_PUT_DOWN), "centred on the cursor");
         assert_eq!(drop(&blade, 4, 5).color_over(4, 7, 1, 1), None);
         assert!(drop(&items[1], 3, 0).ok, "the same potion takes the stack");
-        assert!(!drop(&items[1], 0, 2).ok);
+        assert!(drop(&items[1], 0, 2).ok, "the sword changes places with the potion");
+        // From a grid that has no room for the sword.
+        let full: Vec<ClientItem> = (0..60u8)
+            .map(|i| ClientItem { uid: 100 + i as u32, grid_x: i % 6, grid_y: i / 6, ..potion(0, 0) })
+            .collect();
+        let held = &full[0];
+        assert!(!DropPreview::new(held, (&items[..1], 3), 0, (0, 0), Some((&full, 1))).ok);
+        assert!(DropPreview::new(held, (&items[..1], 3), 0, (0, 0), Some((&full, 2))).ok);
         let p = drop(&blade, 4, 0);
         assert_eq!(p.color_over(4, 2, 1, 1), Some(CELL_PUT_DOWN));
         assert_eq!(p.color_over(5, 0, 1, 1), None);
-        assert_eq!(drop(&blade, 2, 0).color_over(2, 0, 1, 1), Some(CELL_REFUSED));
+        assert_eq!(drop(&wide, 3, 0).color_over(2, 0, 1, 1), Some(CELL_REFUSED));
     }
 
     fn carrying(origin: HeldOrigin) -> (World, Schedule) {

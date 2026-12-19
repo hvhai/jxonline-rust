@@ -1,5 +1,6 @@
 //! Party panel on `P` (`UiTeamManage.ini`) with the VLOFFLINE art.
 
+use crate::bitmap_font::BitmapText;
 use super::*;
 
 impl TeamState {
@@ -201,14 +202,12 @@ pub fn spawn_team_panel(
     commands: &mut Commands,
     files: &crate::files::Files,
     images: &mut Assets<Image>,
-    font: Handle<Font>,
 ) {
     let bg = crate::ui::load_spr_frames(files, images, PANEL_IMG).into_iter().next();
     let buttons: Vec<(PanelBtn, Vec<Handle<Image>>)> = PanelBtn::ALL
         .into_iter()
         .map(|b| (b, crate::ui::load_spr_frames(files, images, b.spec().path)))
         .collect();
-    let text_font = |size: f32| TextFont { font: font.clone().into(), font_size: FontSize::Px(size * SCALE), ..default() };
 
     commands
         .spawn((
@@ -246,9 +245,7 @@ pub fn spawn_team_panel(
                     for i in 0..LIST_ROWS {
                         list.spawn((
                             Node { width: px(LIST_W), height: px(ROW_H), padding: UiRect::left(px(2.0)), ..default() },
-                            Text::new(""),
-                            text_font(13.0),
-                            TextColor(LIST_COLOR),
+                            BitmapText::label("", 13.0 * SCALE, LIST_COLOR),
                             BackgroundColor(Color::NONE),
                             TeamPanelRow(i),
                         ));
@@ -267,9 +264,7 @@ pub fn spawn_team_panel(
                     for i in 0..LIST_ROWS {
                         list.spawn((
                             Node { width: px(NEAR_W), height: px(ROW_H), padding: UiRect::left(px(2.0)), ..default() },
-                            Text::new(""),
-                            text_font(13.0),
-                            TextColor(LIST_COLOR),
+                            BitmapText::label("", 13.0 * SCALE, LIST_COLOR),
                             BackgroundColor(Color::NONE),
                             TeamPanelNearRow(i),
                         ));
@@ -288,9 +283,7 @@ pub fn spawn_team_panel(
                     align_items: AlignItems::Center,
                     ..default()
                 },
-                Text::new(""),
-                text_font(14.0),
-                TextColor(LIST_COLOR),
+                BitmapText::label("", 14.0 * SCALE, LIST_COLOR),
                 TeamPanelCap,
             ));
             for (btn, frames) in buttons {
@@ -316,7 +309,7 @@ pub fn spawn_team_panel(
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PanelKeys<'w> {
     keys: Res<'w, ButtonInput<KeyCode>>,
-    chat: Res<'w, crate::jx_features::ChatState>,
+    chat: Res<'w, crate::chat_ui::ChatState>,
     minimap: Res<'w, crate::minimap::MinimapState>,
     p0: Res<'w, crate::p0_ui::P0State>,
     dialog: Res<'w, crate::dialog_ui::DialogState>,
@@ -411,14 +404,14 @@ pub fn sync_team_panel(
     mut root_q: Query<&mut Node, (With<TeamPanelRoot>, Without<PanelBtn>)>,
     mut btn_q: Query<(&PanelBtn, &TeamBtnFrames, &mut ImageNode, &mut Node), Without<TeamPanelRoot>>,
     mut row_q: Query<
-        (&TeamPanelRow, &mut Text, &mut TextColor, &mut BackgroundColor),
+        (&TeamPanelRow, &mut BitmapText, &mut BackgroundColor),
         (Without<TeamPanelCap>, Without<TeamPanelNearRow>),
     >,
     mut near_q: Query<
-        (&TeamPanelNearRow, &mut Text, &mut TextColor, &mut BackgroundColor),
+        (&TeamPanelNearRow, &mut BitmapText, &mut BackgroundColor),
         (Without<TeamPanelCap>, Without<TeamPanelRow>),
     >,
-    mut cap_q: Query<&mut Text, (With<TeamPanelCap>, Without<TeamPanelRow>, Without<TeamPanelNearRow>)>,
+    mut cap_q: Query<&mut BitmapText, (With<TeamPanelCap>, Without<TeamPanelRow>, Without<TeamPanelNearRow>)>,
 ) {
     for mut n in &mut root_q {
         let want = if team.panel_open { Display::Flex } else { Display::None };
@@ -445,30 +438,30 @@ pub fn sync_team_panel(
         // Sprites without a disabled frame are dimmed instead.
         set_if_neq!(img.color, if !enabled && s.disable.is_none() { Color::srgba(1.0, 1.0, 1.0, 0.45) } else { Color::WHITE });
     }
-    for (row, mut text, mut color, mut bg) in &mut row_q {
+    for (row, mut text, mut bg) in &mut row_q {
         let member = team.members.get(row.0);
         let label = member.map(TeamMember::row_label).unwrap_or_default();
-        if text.0 != label {
-            text.0 = label;
+        if text.text != label {
+            text.text = label;
         }
         let selected = member.is_some_and(|m| team.selected == Some(m.id));
-        set_if_neq!(color.0, if selected { LIST_SEL_COLOR } else { LIST_COLOR });
+        set_if_neq!(text.color, if selected { LIST_SEL_COLOR } else { LIST_COLOR });
         set_if_neq!(bg.0, if selected { LIST_SEL_BG } else { Color::NONE });
     }
-    for (row, mut text, mut color, mut bg) in &mut near_q {
+    for (row, mut text, mut bg) in &mut near_q {
         let person = team.nearby.get(row.0);
         let label = person.map(TeamMember::row_label).unwrap_or_default();
-        if text.0 != label {
-            text.0 = label;
+        if text.text != label {
+            text.text = label;
         }
         let selected = person.is_some_and(|m| team.near_selected == Some(m.id));
-        set_if_neq!(color.0, if selected { LIST_SEL_COLOR } else { LIST_COLOR });
+        set_if_neq!(text.color, if selected { LIST_SEL_COLOR } else { LIST_COLOR });
         set_if_neq!(bg.0, if selected { LIST_SEL_BG } else { Color::NONE });
     }
     let cap = if team.id != 0 { team.cap.to_string() } else { String::new() };
     for mut t in &mut cap_q {
-        if t.0 != cap {
-            t.0 = cap.clone();
+        if t.text != cap {
+            t.text = cap.clone();
         }
     }
 }
