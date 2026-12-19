@@ -419,6 +419,48 @@ pub fn grid_find_first_fit(
     None
 }
 
+/// `KItemList::ExchangeItem`: an item put on exactly one other item takes its place. The original
+/// then holds the other item on the hand; here it goes to the old place of the first item, or to
+/// the first free place of that room, so that it is always in a room.
+///
+/// `target` is `None` when both places are in the same room. Returns the other item and its new place.
+pub fn plan_exchange(
+    source: &[ItemInstance],
+    source_tabs: u8,
+    target: Option<&[ItemInstance]>,
+    uid: u32,
+    (tab, gx, gy): (u8, u8, u8),
+    grid_w: usize,
+    grid_h: usize,
+) -> Option<(u32, (u8, u8, u8))> {
+    let held = source.iter().find(|i| i.uid == uid)?;
+    let (w, h) = held.dims();
+    let (x, y) = (gx as usize, gy as usize);
+    if x + w > grid_w || y + h > grid_h {
+        return None;
+    }
+    let mut in_the_way = target.unwrap_or(source).iter().filter(|i| {
+        i.uid != uid && !grid_can_place(std::slice::from_ref(*i), tab, grid_w, grid_h, x, y, w, h, None)
+    });
+    let other = in_the_way.next()?;
+    if in_the_way.next().is_some() {
+        return None;
+    }
+    let mut after: Vec<ItemInstance> = source.iter().filter(|i| i.uid != uid && i.uid != other.uid).cloned().collect();
+    if target.is_none() {
+        after.push(ItemInstance { grid_tab: tab, grid_x: gx, grid_y: gy, ..held.clone() });
+    }
+    let (ow, oh) = other.dims();
+    let old = (held.grid_tab, held.grid_x, held.grid_y);
+    let fits_old = grid_can_place(&after, old.0, grid_w, grid_h, old.1 as usize, old.2 as usize, ow, oh, None);
+    let place = if fits_old {
+        old
+    } else {
+        grid_find_first_fit(&after, source_tabs, Some(old.0), grid_w, grid_h, ow, oh, None)?
+    };
+    Some((other.uid, place))
+}
+
 /// Ensure every item in `items` has a valid non-overlapping `(grid_tab, grid_x, grid_y)` inside `num_tabs` × `grid_w × grid_h`.
 /// Preserves existing valid coordinates and assigns first-fit slots for legacy/unplaced items.
 pub fn grid_ensure_all_placed(items: &mut [ItemInstance], num_tabs: u8, grid_w: usize, grid_h: usize) {

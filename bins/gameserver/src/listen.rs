@@ -1820,6 +1820,11 @@ const DATAU_TASK_NEED: i32 = 9004;
 const DATAU_TASK_DONE: i32 = 9005;
 const DATAU_TASK_REWARD_READY: i32 = 9006;
 
+/// Tail of the reply to a move: the item that made room. The client puts it on the mouse.
+fn exchanged(other: Option<u32>) -> String {
+    other.map(|uid| format!(" {uid}")).unwrap_or_default()
+}
+
 fn emit_store_box_lines(role: &Role, out: &mut String) {
     out.push_str("box_open\n");
     out.push_str(&format!("box_cash {}\n", role.stats.store_cash));
@@ -4770,7 +4775,7 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     return "fail enter first\n".to_string();
                 };
                 match role.stats.move_in_bag(uid, tab, gx, gy) {
-                    Ok(()) => format!("{}ok bag_move {uid}\n", role.stats.inv_lines()),
+                    Ok(other) => format!("{}ok bag_move {uid}{}\n", role.stats.inv_lines(), exchanged(other)),
                     Err("no_space") => return "msg Không thể đặt vật phẩm vào vị trí này!\nfail no_space\n".to_string(),
                     Err(e) => return format!("fail {e}\n"),
                 }
@@ -4803,12 +4808,12 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     return "msg Hãy đến gặp Rương Chứa Đồ trong thành để cất vật phẩm!\nfail need_npc\n".to_string();
                 }
                 match role.stats.put_in_store_box(uid, target) {
-                    Ok(iname) => {
+                    Ok((iname, other)) => {
                         let mut out = format!("msg Đã cất [{iname}] vào Rương chứa đồ.\n");
                         out.push_str(&role.stats.inv_lines());
                         out.push_str(&role.stats.stat_line(&world.player_tables));
                         emit_store_box_lines(role, &mut out);
-                        out.push_str(&format!("ok box_put {uid}\n"));
+                        out.push_str(&format!("ok box_put {uid}{}\n", exchanged(other)));
                         out
                     }
                     Err("box_full") => return "msg Rương chứa đồ không đủ chỗ trống!\nfail box_full\n".to_string(),
@@ -4844,12 +4849,12 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     return "msg Hãy đến gặp Rương Chứa Đồ trong thành để lấy vật phẩm!\nfail need_npc\n".to_string();
                 }
                 match role.stats.take_from_store_box(uid, target) {
-                    Ok(iname) => {
+                    Ok((iname, other)) => {
                         let mut out = format!("msg Đã lấy [{iname}] về Hành trang.\n");
                         out.push_str(&role.stats.inv_lines());
                         out.push_str(&role.stats.stat_line(&world.player_tables));
                         emit_store_box_lines(role, &mut out);
-                        out.push_str(&format!("ok box_take {uid}\n"));
+                        out.push_str(&format!("ok box_take {uid}{}\n", exchanged(other)));
                         out
                     }
                     Err("bag_full") => return "msg Hành trang không đủ chỗ trống!\nfail bag_full\n".to_string(),
@@ -4885,10 +4890,10 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
                     return "msg Hãy đến gặp Rương Chứa Đồ trong thành!\nfail need_npc\n".to_string();
                 }
                 match role.stats.move_in_store_box(uid, tab, gx, gy) {
-                    Ok(()) => {
+                    Ok(other) => {
                         let mut out = String::new();
                         emit_store_box_lines(role, &mut out);
-                        out.push_str(&format!("ok box_move {uid}\n"));
+                        out.push_str(&format!("ok box_move {uid}{}\n", exchanged(other)));
                         out
                     }
                     Err("box_no_space") => return "msg Vị trí trong Rương đã bị chiếm hoặc không đủ ô!\nfail box_no_space\n".to_string(),
@@ -5358,24 +5363,48 @@ fn command(line: &str, account: &mut Option<String>, session_id: u64, world: &Wo
             let Some(name) = account.clone() else {
                 return "fail login first\n".to_string();
             };
-            let channel = parts.next().unwrap_or("all");
+            let channel = match parts.next().unwrap_or("all") {
+                c @ ("whisper" | "team" | "tong" | "faction") => c,
+                _ => "all",
+            };
             let text: String = parts.collect::<Vec<_>>().join(" ");
             if text.trim().is_empty() {
                 return "ok say\n".to_string();
             }
             let clean = clean_line(&text);
             let mut accounts = world.accounts.lock().expect("accounts");
-            let role_name = accounts
+            let (role_name, faction) = accounts
                 .get(&name)
                 .and_then(|a| a.role.as_ref())
-                .map(|r| r.name.clone())
-                .unwrap_or_else(|| name.clone());
+                .map(|r| (r.name.clone(), r.stats.faction.clone()))
+                .unwrap_or_else(|| (name.clone(), String::new()));
+            // Only the people of a channel may read it.
+            let team = match channel {
+                "team" => {
+                    let teams = world.teams.lock().expect("teams");
+                    let Some(team) = teams.team_of(&name) else {
+                        return "msg Bạn chưa vào tổ đội!\nfail no_team\n".to_string();
+                    };
+                    team.people()
+                }
+                "faction" if faction.is_empty() => {
+                    return "msg Bạn chưa gia nhập môn phái!\nfail no_faction\n".to_string();
+                }
+                "whisper" | "tong" => {
+                    return "msg Kênh trò chuyện này chưa mở!\nfail channel_closed\n".to_string();
+                }
+                _ => Vec::new(),
+            };
             let line = format!("chat {channel} {role_name} {clean}");
             for (acct_name, acct) in accounts.iter_mut() {
-                if acct_name != &name {
-                    if let Some(other) = acct.role.as_mut() {
-                        other.pending_events.push(line.clone());
-                    }
+                let Some(other) = acct.role.as_mut().filter(|_| acct_name != &name) else { continue };
+                let reads = match channel {
+                    "team" => team.contains(acct_name),
+                    "faction" => other.stats.faction == faction,
+                    _ => true,
+                };
+                if reads {
+                    other.pending_events.push(line.clone());
                 }
             }
             format!("{line}\nok say\n")
@@ -6547,6 +6576,142 @@ mod tests {
             safe_zones: HashMap::new(),
             toggle_gate_tids: HashSet::new(),
         })
+    }
+
+    fn add_role(world: &World, acct: &str, faction: &str) {
+        let data = jx_role::starter_role_data(acct, acct, 1, 0, 53);
+        let mut role =
+            Role::from_role_data(&data, &world.player_tables, &world.item_catalog, &HashMap::new(), (53, 1, 1));
+        role.stats.faction = faction.into();
+        let account = Account { password: String::new(), role: Some(role), active_session: Some(9) };
+        world.accounts.lock().unwrap().insert(acct.into(), account);
+    }
+
+    #[test]
+    fn only_the_people_of_a_channel_read_it() {
+        let Some(world) = world_with_role("me") else { return };
+        add_role(&world, "mate", "唐门");
+        add_role(&world, "kin", "少林派");
+        add_role(&world, "other", "唐门");
+        let say = |line: &str| command(line, &mut Some("me".to_string()), 1, &world);
+        let readers = || {
+            let mut accounts = world.accounts.lock().unwrap();
+            let mut out: Vec<String> = accounts
+                .iter_mut()
+                .filter_map(|(n, a)| {
+                    let events = std::mem::take(&mut a.role.as_mut().unwrap().pending_events);
+                    (!events.is_empty()).then(|| n.clone())
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        assert!(say("say all xin chào").ends_with("ok say\n"));
+        assert_eq!(readers(), ["kin", "mate", "other"]);
+        for closed in ["whisper", "tong"] {
+            assert!(say(&format!("say {closed} bí mật")).ends_with("fail channel_closed\n"));
+            assert!(readers().is_empty(), "{closed}");
+        }
+        assert!(say("say team a").ends_with("fail no_team\n"));
+        assert!(say("say faction a").ends_with("fail no_faction\n"));
+        assert!(readers().is_empty());
+
+        world.accounts.lock().unwrap().get_mut("me").unwrap().role.as_mut().unwrap().stats.faction = "少林派".into();
+        assert!(say("say faction a").starts_with("chat faction Tester a\n"));
+        assert_eq!(readers(), ["kin"]);
+        world.teams.lock().unwrap().make_for_test("me", &["mate"]);
+        assert!(say("say team a").ends_with("ok say\n"));
+        assert_eq!(readers(), ["mate"]);
+    }
+
+    /// Puts plain items of the given `(uid, width, height, tab, x, y)` in a room.
+    fn fill(world: &World, box_room: bool, items: &[(u32, u8, u8, u8, u8, u8)]) {
+        let mut accounts = world.accounts.lock().unwrap();
+        let role = accounts.get_mut("acc").unwrap().role.as_mut().unwrap();
+        role.open_box_at = Some((role.world, role.x, role.y));
+        let room = if box_room { &mut role.stats.store_box } else { &mut role.stats.bag };
+        room.clear();
+        for &(uid, width, height, grid_tab, grid_x, grid_y) in items {
+            let mut it = ItemCatalog::make_horse(uid, "x", 1, "a.spr");
+            (it.width, it.height, it.grid_tab, it.grid_x, it.grid_y) = (width, height, grid_tab, grid_x, grid_y);
+            room.push(it);
+        }
+    }
+
+    fn places(world: &World, box_room: bool) -> Vec<(u32, u8, u8, u8)> {
+        let accounts = world.accounts.lock().unwrap();
+        let stats = &accounts["acc"].role.as_ref().unwrap().stats;
+        let room = if box_room { &stats.store_box } else { &stats.bag };
+        let mut out: Vec<_> = room.iter().map(|i| (i.uid, i.grid_tab, i.grid_x, i.grid_y)).collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn an_item_put_on_another_one_changes_places_with_it() {
+        let Some(world) = world_with_role("acc") else { return };
+        let run = |line: &str| command(line, &mut Some("acc".to_string()), 1, &world);
+
+        // Same size: they change places. The reply names the item that made room.
+        fill(&world, false, &[(101, 1, 1, 0, 0, 0), (102, 1, 1, 1, 5, 5)]);
+        assert!(run("bag_move 101 1 5 5").ends_with("ok bag_move 101 102\n"));
+        assert_eq!(places(&world, false), [(101, 1, 5, 5), (102, 0, 0, 0)]);
+
+        // The old place of the small item is too small for the sword: first free place.
+        fill(&world, false, &[(101, 1, 1, 0, 5, 9), (102, 2, 4, 0, 0, 0)]);
+        assert!(run("bag_move 101 0 1 1").ends_with("ok bag_move 101 102\n"));
+        assert_eq!(places(&world, false), [(101, 0, 1, 1), (102, 0, 2, 0)]);
+
+        // The two overlap after the exchange unless the sword looks for another place.
+        fill(&world, false, &[(101, 2, 2, 0, 0, 0), (102, 2, 2, 0, 2, 0)]);
+        assert!(run("bag_move 101 0 1 0").ends_with("ok bag_move 101 102\n"));
+        assert_eq!(places(&world, false), [(101, 0, 1, 0), (102, 0, 3, 0)]);
+
+        // Two items in the way: refused, nothing moves.
+        let two = [(101, 2, 1, 0, 0, 0), (102, 1, 1, 0, 2, 0), (103, 1, 1, 0, 3, 0)];
+        fill(&world, false, &two);
+        assert!(run("bag_move 101 0 2 0").ends_with("fail no_space\n"));
+        assert_eq!(places(&world, false), [(101, 0, 0, 0), (102, 0, 2, 0), (103, 0, 3, 0)]);
+
+        // Bag and chest, both ways.
+        fill(&world, false, &[(101, 1, 2, 0, 0, 0)]);
+        fill(&world, true, &[(201, 1, 1, 2, 3, 3)]);
+        assert!(run("box_put 101 2 3 2").ends_with("ok box_put 101 201\n"));
+        assert_eq!((places(&world, false), places(&world, true)), (vec![(201, 0, 0, 0)], vec![(101, 2, 3, 2)]));
+        assert!(run("box_take 101 0 0 0").ends_with("ok box_take 101 201\n"));
+        assert_eq!((places(&world, false), places(&world, true)), (vec![(101, 0, 0, 0)], vec![(201, 2, 3, 2)]));
+        fill(&world, true, &[(201, 1, 1, 0, 0, 0), (202, 1, 1, 0, 1, 0)]);
+        assert!(run("box_move 201 0 1 0").ends_with("ok box_move 201 202\n"));
+        assert_eq!(places(&world, true), [(201, 0, 1, 0), (202, 0, 0, 0)]);
+
+        // A full bag has no room for the larger item of the chest: refused, nothing is lost.
+        let full: Vec<_> =
+            (0..300u32).map(|i| (1000 + i, 1, 1, (i / 60) as u8, (i % 6) as u8, (i % 60 / 6) as u8)).collect();
+        fill(&world, false, &full);
+        fill(&world, true, &[(201, 1, 2, 0, 0, 0)]);
+        let before = (places(&world, false), places(&world, true));
+        assert!(run("box_put 1000 0 0 0").ends_with("fail box_no_space\n"));
+        assert_eq!((places(&world, false), places(&world, true)), before);
+    }
+
+    #[test]
+    fn the_same_medicine_still_stacks_instead_of_changing_places() {
+        let Some(world) = world_with_role("acc") else { return };
+        {
+            let mut accounts = world.accounts.lock().unwrap();
+            let bag = &mut accounts.get_mut("acc").unwrap().role.as_mut().unwrap().stats.bag;
+            bag.clear();
+            for (uid, x) in [(7, 0), (8, 1)] {
+                let mut it = world.item_catalog.make_potion(uid, 0, 1, 3).unwrap();
+                (it.grid_tab, it.grid_x, it.grid_y) = (0, x, 0);
+                bag.push(it);
+            }
+        }
+        let reply = command("bag_move 7 0 1 0", &mut Some("acc".to_string()), 1, &world);
+        assert!(reply.ends_with("ok bag_move 7\n"), "{reply}");
+        let accounts = world.accounts.lock().unwrap();
+        let bag = &accounts["acc"].role.as_ref().unwrap().stats.bag;
+        assert_eq!(bag.iter().map(|i| (i.uid, i.count)).collect::<Vec<_>>(), [(8, 6)]);
     }
 
     #[test]

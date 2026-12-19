@@ -6,7 +6,7 @@ use jx_role::QuickPotionRef;
 use crate::combat::damage_roll;
 use crate::lua_vm::eval_skill_script_attribs;
 use crate::item::{
-    accrues, equip_slots_for_detail, grid_can_place, grid_ensure_all_placed, grid_find_first_fit,
+    accrues, equip_slots_for_detail, grid_can_place, grid_ensure_all_placed, grid_find_first_fit, plan_exchange,
     grid_free_cells, ItemCatalog, ItemInstance, PotionTemplate, ACTIVATED_BY, BAG_GRID_H,
     BAG_GRID_W, BAG_TABS, EQUIP_SLOT_COUNT, ITEM_GENRE_EQUIP, ITEM_GENRE_MEDICINE,
     ITEM_GENRE_TOWNPORTAL, POTION_MAX_STACK,
@@ -1784,6 +1784,30 @@ impl CharacterStats {
         })
     }
 
+    fn set_place(items: &mut [ItemInstance], uid: u32, (tab, gx, gy): (u8, u8, u8)) {
+        if let Some(it) = items.iter_mut().find(|i| i.uid == uid) {
+            (it.grid_tab, it.grid_x, it.grid_y) = (tab, gx, gy);
+        }
+    }
+
+    /// Moves item `uid` from one room to a place in the other, and the item that was there back.
+    fn exchange_between(
+        source: &mut Vec<ItemInstance>,
+        target: &mut Vec<ItemInstance>,
+        uid: u32,
+        to: (u8, u8, u8),
+        (other, back): (u32, (u8, u8, u8)),
+    ) {
+        let (Some(i), Some(j)) =
+            (source.iter().position(|it| it.uid == uid), target.iter().position(|it| it.uid == other))
+        else {
+            return;
+        };
+        std::mem::swap(&mut source[i], &mut target[j]);
+        Self::set_place(source, other, back);
+        Self::set_place(target, uid, to);
+    }
+
     pub fn add_to_bag(&mut self, mut item: ItemInstance) -> Result<(u8, u8, u8), ItemInstance> {
         grid_ensure_all_placed(&mut self.bag, BAG_TABS, BAG_GRID_W, BAG_GRID_H);
         if item.is_stackable() && item.count > 0 {
@@ -1816,7 +1840,8 @@ impl CharacterStats {
         Ok((tab, gx, gy))
     }
 
-    pub fn move_in_bag(&mut self, uid: u32, tab: u8, gx: u8, gy: u8) -> Result<(), &'static str> {
+    /// Returns the item that made room, if there was one.
+    pub fn move_in_bag(&mut self, uid: u32, tab: u8, gx: u8, gy: u8) -> Result<Option<u32>, &'static str> {
         if tab >= BAG_TABS {
             return Err("invalid_tab");
         }
@@ -1830,16 +1855,20 @@ impl CharacterStats {
             if self.bag[idx].count == 0 {
                 self.bag.remove(idx);
             }
-            return Ok(());
+            return Ok(None);
         }
         let (w, h) = self.bag[idx].dims();
         if !grid_can_place(&self.bag, tab, BAG_GRID_W, BAG_GRID_H, gx as usize, gy as usize, w, h, Some(uid)) {
-            return Err("no_space");
+            let (other, back) =
+                plan_exchange(&self.bag, BAG_TABS, None, uid, (tab, gx, gy), BAG_GRID_W, BAG_GRID_H).ok_or("no_space")?;
+            Self::set_place(&mut self.bag, uid, (tab, gx, gy));
+            Self::set_place(&mut self.bag, other, back);
+            return Ok(Some(other));
         }
         self.bag[idx].grid_tab = tab;
         self.bag[idx].grid_x = gx;
         self.bag[idx].grid_y = gy;
-        Ok(())
+        Ok(None)
     }
 
     pub fn split_in_bag(
@@ -1875,11 +1904,12 @@ impl CharacterStats {
         Ok(new_uid)
     }
 
+    /// Returns the name of the item, and the item that came back in exchange.
     pub fn put_in_store_box(
         &mut self,
         uid: u32,
         target: Option<(u8, u8, u8)>,
-    ) -> Result<String, &'static str> {
+    ) -> Result<(String, Option<u32>), &'static str> {
         grid_ensure_all_placed(&mut self.bag, BAG_TABS, BAG_GRID_W, BAG_GRID_H);
         grid_ensure_all_placed(&mut self.store_box, STORE_BOX_TABS, STORE_BOX_GRID_W, STORE_BOX_GRID_H);
         let pos = self.bag.iter().position(|i| i.uid == uid).ok_or("no_item")?;
@@ -1896,7 +1926,7 @@ impl CharacterStats {
                 if self.bag[pos].count == 0 {
                     self.bag.remove(pos);
                 }
-                return Ok(name);
+                return Ok((name, None));
             }
         } else if self.bag[pos].is_stackable() {
             for dst in &mut self.store_box {
@@ -1911,7 +1941,7 @@ impl CharacterStats {
             }
             if self.bag[pos].count == 0 {
                 self.bag.remove(pos);
-                return Ok(name);
+                return Ok((name, None));
             }
         }
         let (w, h) = self.bag[pos].dims();
@@ -1928,7 +1958,11 @@ impl CharacterStats {
                     h,
                     None,
                 ) {
-                    return Err("box_no_space");
+                    let exchange =
+                        plan_exchange(&self.bag, BAG_TABS, Some(&self.store_box), uid, (ttab, tx, ty), BAG_GRID_W, BAG_GRID_H)
+                            .ok_or("box_no_space")?;
+                    Self::exchange_between(&mut self.bag, &mut self.store_box, uid, (ttab, tx, ty), exchange);
+                    return Ok((name, Some(exchange.0)));
                 }
                 (ttab, tx, ty)
             }
@@ -1949,14 +1983,15 @@ impl CharacterStats {
         item.grid_x = gx;
         item.grid_y = gy;
         self.store_box.push(item);
-        Ok(name)
+        Ok((name, None))
     }
 
+    /// Returns the name of the item, and the item that came back in exchange.
     pub fn take_from_store_box(
         &mut self,
         uid: u32,
         target: Option<(u8, u8, u8)>,
-    ) -> Result<String, &'static str> {
+    ) -> Result<(String, Option<u32>), &'static str> {
         grid_ensure_all_placed(&mut self.bag, BAG_TABS, BAG_GRID_W, BAG_GRID_H);
         grid_ensure_all_placed(&mut self.store_box, STORE_BOX_TABS, STORE_BOX_GRID_W, STORE_BOX_GRID_H);
         let pos = self.store_box.iter().position(|i| i.uid == uid).ok_or("no_item")?;
@@ -1973,7 +2008,7 @@ impl CharacterStats {
                 if self.store_box[pos].count == 0 {
                     self.store_box.remove(pos);
                 }
-                return Ok(name);
+                return Ok((name, None));
             }
         } else if self.store_box[pos].is_stackable() {
             for dst in &mut self.bag {
@@ -1988,7 +2023,7 @@ impl CharacterStats {
             }
             if self.store_box[pos].count == 0 {
                 self.store_box.remove(pos);
-                return Ok(name);
+                return Ok((name, None));
             }
         }
         let (w, h) = self.store_box[pos].dims();
@@ -2005,7 +2040,11 @@ impl CharacterStats {
                     h,
                     None,
                 ) {
-                    return Err("bag_no_space");
+                    let exchange =
+                        plan_exchange(&self.store_box, STORE_BOX_TABS, Some(&self.bag), uid, (ttab, tx, ty), STORE_BOX_GRID_W, STORE_BOX_GRID_H)
+                            .ok_or("bag_no_space")?;
+                    Self::exchange_between(&mut self.store_box, &mut self.bag, uid, (ttab, tx, ty), exchange);
+                    return Ok((name, Some(exchange.0)));
                 }
                 (ttab, tx, ty)
             }
@@ -2026,10 +2065,11 @@ impl CharacterStats {
         item.grid_x = gx;
         item.grid_y = gy;
         self.bag.push(item);
-        Ok(name)
+        Ok((name, None))
     }
 
-    pub fn move_in_store_box(&mut self, uid: u32, tab: u8, gx: u8, gy: u8) -> Result<(), &'static str> {
+    /// Returns the item that made room, if there was one.
+    pub fn move_in_store_box(&mut self, uid: u32, tab: u8, gx: u8, gy: u8) -> Result<Option<u32>, &'static str> {
         if tab >= STORE_BOX_TABS {
             return Err("invalid_tab");
         }
@@ -2043,7 +2083,7 @@ impl CharacterStats {
             if self.store_box[idx].count == 0 {
                 self.store_box.remove(idx);
             }
-            return Ok(());
+            return Ok(None);
         }
         let (w, h) = self.store_box[idx].dims();
         if !grid_can_place(
@@ -2057,12 +2097,16 @@ impl CharacterStats {
             h,
             Some(uid),
         ) {
-            return Err("box_no_space");
+            let (other, back) =
+                plan_exchange(&self.store_box, STORE_BOX_TABS, None, uid, (tab, gx, gy), STORE_BOX_GRID_W, STORE_BOX_GRID_H).ok_or("box_no_space")?;
+            Self::set_place(&mut self.store_box, uid, (tab, gx, gy));
+            Self::set_place(&mut self.store_box, other, back);
+            return Ok(Some(other));
         }
         self.store_box[idx].grid_tab = tab;
         self.store_box[idx].grid_x = gx;
         self.store_box[idx].grid_y = gy;
-        Ok(())
+        Ok(None)
     }
 
     pub fn split_in_store_box(

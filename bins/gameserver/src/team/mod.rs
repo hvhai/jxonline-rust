@@ -130,6 +130,17 @@ pub fn member_cap(leader: &Facts) -> usize {
 }
 
 impl TeamManager {
+    #[cfg(test)]
+    pub fn make_for_test(&mut self, leader: &str, members: &[&str]) {
+        self.teams.push(Team {
+            id: 1,
+            leader: leader.into(),
+            members: members.iter().map(|m| m.to_string()).collect(),
+            invites: Default::default(),
+            invite_pos: 0,
+        });
+    }
+
     pub fn team_of(&self, acct: &str) -> Option<&Team> {
         self.teams.iter().find(|t| t.leader == acct || t.members.iter().any(|m| m == acct))
     }
